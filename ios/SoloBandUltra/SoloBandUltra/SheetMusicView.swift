@@ -76,11 +76,16 @@ struct SheetMusicView: View {
             url = u
         } else if let u = Bundle.main.url(forResource: name, withExtension: ext) {
             url = u
+        } else if let folder = Bundle.main.url(forResource: "sheetmusic", withExtension: nil),
+                  let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil),
+                  let fallback = files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
+                      .first(where: { ["musicxml", "mxl"].contains($0.pathExtension.lowercased()) }) {
+            url = fallback
         } else {
             return nil
         }
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return (data, ext)
+        return (data, url.pathExtension)
     }
 
     /// True when the current selection is an mbk bundle that has no pieces.

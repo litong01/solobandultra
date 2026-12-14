@@ -157,7 +157,18 @@ class MidiSettings: ObservableObject {
         if let s = d.string(forKey: Key.staffStavesList)      { staffStavesList     = s }
         if let s = d.string(forKey: Key.jianpuStaffNumber)    { jianpuStaffNumber   = s }
         if let src = d.string(forKey: Key.selectedSourceId) { selectedSourceId = src }
-        if let url = d.string(forKey: Key.selectedFileUrl)  { selectedFileUrl  = url }
+        if let url = d.string(forKey: Key.selectedFileUrl)  {
+            if url.hasPrefix("file://sheetmusic/") {
+                let filename = String(url.dropFirst("file://sheetmusic/".count))
+                let ext  = (filename as NSString).pathExtension
+                let name = (filename as NSString).deletingPathExtension
+                let exists = Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "sheetmusic") != nil
+                    || Bundle.main.url(forResource: name, withExtension: ext) != nil
+                selectedFileUrl = exists ? url : MidiSettings.defaultLandingFileUrl
+            } else {
+                selectedFileUrl = url
+            }
+        }
     }
 
     // ── External file (opened via document picker) ──
