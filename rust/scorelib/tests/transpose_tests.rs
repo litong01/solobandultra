@@ -13,7 +13,7 @@ fn sheetmusic_dir() -> PathBuf {
 
 #[test]
 fn transpose_zero_is_identity() {
-    let original = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let original = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
     let mut transposed = original.clone();
     transpose_score(&mut transposed, 0);
 
@@ -36,7 +36,7 @@ fn transpose_zero_is_identity() {
 
 #[test]
 fn transpose_up_2_semitones_shifts_pitches() {
-    let mut score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let mut score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
     let original = score.clone();
 
     transpose_score(&mut score, 2);
@@ -63,7 +63,7 @@ fn transpose_up_2_semitones_shifts_pitches() {
 
 #[test]
 fn transpose_down_3_semitones_shifts_pitches() {
-    let mut score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let mut score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
     let original = score.clone();
 
     transpose_score(&mut score, -3);
@@ -89,7 +89,7 @@ fn transpose_down_3_semitones_shifts_pitches() {
 
 #[test]
 fn transpose_roundtrip_is_identity() {
-    let original = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let original = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
     let mut score = original.clone();
 
     // Transpose up 5, then down 5 — should return to original
@@ -117,7 +117,7 @@ fn transpose_roundtrip_is_identity() {
 
 #[test]
 fn transpose_octave_preserves_pitch_class() {
-    let mut score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let mut score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
     let original = score.clone();
 
     // Transpose up 12 (one octave) — pitch classes should be the same
@@ -151,7 +151,7 @@ fn transpose_octave_preserves_pitch_class() {
 
 #[test]
 fn transpose_changes_key_signature() {
-    let mut score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let mut score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
 
     // asa-branca starts in C major (0 fifths)
     let original_fifths = score.parts[0].measures[0]
@@ -172,7 +172,7 @@ fn transpose_changes_key_signature() {
 
 #[test]
 fn transpose_key_signature_wraps_correctly() {
-    let mut score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let mut score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
 
     // Transpose up 7 semitones (C → G major = 1 sharp)
     transpose_score(&mut score, 7);
@@ -191,7 +191,7 @@ fn transpose_key_signature_wraps_correctly() {
 
 #[test]
 fn transpose_shifts_harmony_roots() {
-    let mut score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let mut score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
     let original = score.clone();
 
     // asa-branca measure 1 has C major harmony
@@ -209,7 +209,7 @@ fn transpose_shifts_harmony_roots() {
 
 #[test]
 fn transpose_harmony_with_accidentals() {
-    let mut score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let mut score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
 
     // Transpose up 1 semitone — C should become C# or Db depending on key context
     transpose_score(&mut score, 1);
@@ -236,7 +236,7 @@ fn transpose_harmony_with_accidentals() {
 
 #[test]
 fn transposed_svg_renders_successfully() {
-    let mut score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let mut score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
     transpose_score(&mut score, 5);
 
     let svg = render_score_to_svg(&score, None, None, false, 0);
@@ -248,7 +248,7 @@ fn transposed_svg_renders_successfully() {
 
 #[test]
 fn transposed_midi_has_shifted_notes() {
-    let original = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let original = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
     let mut transposed = original.clone();
     transpose_score(&mut transposed, 3);
 

@@ -16,7 +16,7 @@ fn output_dir() -> PathBuf {
 
 #[test]
 fn playback_map_asa_branca() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let score = parse_file(&path).expect("Failed to parse asa-branca");
 
     let pmap = generate_playback_map(&score, None, None, false);
@@ -69,7 +69,7 @@ fn playback_map_asa_branca() {
 
 #[test]
 fn playback_map_blue_bag_folly() {
-    let path = sheetmusic_dir().join("blue-bag-folly.musicxml");
+    let path = sheetmusic_dir().join("greensleeves.musicxml");
     let score = parse_file(&path).expect("Failed to parse blue-bag-folly");
 
     let pmap = generate_playback_map(&score, None, None, false);
@@ -93,7 +93,7 @@ fn playback_map_blue_bag_folly() {
 
 #[test]
 fn playback_map_tongnian() {
-    let path = sheetmusic_dir().join("童年.mxl");
+    let path = sheetmusic_dir().join("茉莉花.mxl");
     let score = parse_file(&path).expect("Failed to parse 童年");
 
     let pmap = generate_playback_map(&score, None, None, false);
@@ -138,7 +138,7 @@ fn playback_map_chopin() {
 
 #[test]
 fn playback_map_narrow_width_changes_systems() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let score = parse_file(&path).expect("Failed to parse asa-branca");
 
     // Generate at default width and narrow width
@@ -162,7 +162,7 @@ fn playback_map_narrow_width_changes_systems() {
 
 #[test]
 fn playback_map_json_roundtrip() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let score = parse_file(&path).expect("Failed to parse asa-branca");
 
     let pmap = generate_playback_map(&score, None, None, false);
@@ -191,7 +191,7 @@ fn playback_map_json_roundtrip() {
 
 #[test]
 fn playback_map_measures_have_note_positions() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let score = parse_file(&path).unwrap();
     let pmap = generate_playback_map(&score, None, None, false);
 
@@ -275,7 +275,7 @@ fn playback_map_chopin_note_positions() {
 #[test]
 fn playback_map_pickup_measure_has_shorter_duration() {
     // asa-branca measure 0 is implicit (anacrusis) and shorter than a full measure
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let score = parse_file(&path).unwrap();
     let pmap = generate_playback_map(&score, None, None, false);
 
@@ -297,7 +297,7 @@ fn playback_map_pickup_measure_has_shorter_duration() {
 
 #[test]
 fn playback_map_starts_at_time_zero() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let score = parse_file(&path).unwrap();
     let pmap = generate_playback_map(&score, None, None, false);
 
@@ -311,7 +311,7 @@ fn playback_map_starts_at_time_zero() {
 
 #[test]
 fn playback_map_total_duration_reasonable() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let score = parse_file(&path).unwrap();
     let pmap = generate_playback_map(&score, None, None, false);
 
@@ -334,7 +334,7 @@ fn playback_map_total_duration_reasonable() {
 
 #[test]
 fn playback_map_blue_bag_folly_tempo_changes() {
-    let path = sheetmusic_dir().join("blue-bag-folly.musicxml");
+    let path = sheetmusic_dir().join("greensleeves.musicxml");
     let score = parse_file(&path).unwrap();
     let pmap = generate_playback_map(&score, None, None, false);
 
@@ -370,7 +370,7 @@ fn playback_map_blue_bag_folly_tempo_changes() {
 
 #[test]
 fn playback_map_jianpu_same_measure_count() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let score = parse_file(&path).unwrap();
 
     let pmap_staff = generate_playback_map(&score, None, None, false);

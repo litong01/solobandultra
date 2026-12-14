@@ -93,7 +93,7 @@ data class MusicItem(val name: String, val url: String)
 data class MusicSourceData(val id: String, val name: String, val items: List<MusicItem>)
 
 /** The default music file shown on app launch (landing page). */
-const val DEFAULT_LANDING_FILE = "asa-branca.musicxml"
+const val DEFAULT_LANDING_FILE = "auld-lang-syne.musicxml"
 
 // ── MIDI Settings ───────────────────────────────────────────────────
 

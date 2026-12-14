@@ -645,7 +645,7 @@ mod tests {
 
     #[test]
     fn unroll_asa_branca_has_repeats() {
-        let score = parse_file("../../sheetmusic/asa-branca.musicxml").unwrap();
+        let score = parse_file("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
         let unrolled = unroll(&score, 0);
         let raw_count = score.parts[0].measures.len();
         assert!(
@@ -658,7 +658,7 @@ mod tests {
 
     #[test]
     fn unroll_tongnian_has_multiple_endings() {
-        let score = parse_file("../../sheetmusic/童年.mxl").unwrap();
+        let score = parse_file("../../sheetmusic/茉莉花.mxl").unwrap();
         let unrolled = unroll(&score, 0);
         let raw_count = score.parts[0].measures.len();
 
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn unroll_blue_bag_folly_has_ds_al_fine() {
-        let score = parse_file("../../sheetmusic/blue-bag-folly.musicxml").unwrap();
+        let score = parse_file("../../sheetmusic/greensleeves.musicxml").unwrap();
         let unrolled = unroll(&score, 0);
         let raw_count = score.parts[0].measures.len();
         assert!(

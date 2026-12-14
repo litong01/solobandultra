@@ -372,6 +372,7 @@ fn fifths_to_pitch_class(fifths: i32) -> u8 {
 /// Checks for triad and seventh-chord patterns by looking at intervals above
 /// the root.  Ordered from most specific (4-note) to least specific (2-note)
 /// to avoid false matches.
+#[cfg(test)]
 fn infer_chord_kind(pitches: &[u8], root: u8) -> ChordKind {
     let intervals: Vec<u8> = pitches
         .iter()
@@ -1430,7 +1431,7 @@ mod tests {
 
     #[test]
     fn analyze_chords_asa_branca_produces_chords() {
-        let score = crate::parse_file("../../sheetmusic/asa-branca.musicxml").unwrap();
+        let score = crate::parse_file("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
         let unrolled = crate::unroller::unroll(&score, 0);
         let timemap = crate::timemap::generate_timemap(&score, 0, &unrolled);
 
@@ -1759,7 +1760,7 @@ mod tests {
 
     #[test]
     fn style_follows_the_score() {
-        let asa = crate::parse_file("../../sheetmusic/asa-branca.musicxml").unwrap();
+        let asa = crate::parse_file("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
         let asa_unrolled = crate::unroller::unroll(&asa, 0);
         let asa_time = crate::timemap::generate_timemap(&asa, 0, &asa_unrolled);
         let asa_chords = analyze_chords(&asa.parts[0], &asa_unrolled, &asa_time);
@@ -1768,7 +1769,7 @@ mod tests {
             Style::TwoBeat
         );
 
-        let tong = crate::parse_file("../../sheetmusic/童年.mxl").unwrap();
+        let tong = crate::parse_file("../../sheetmusic/茉莉花.mxl").unwrap();
         let tong_unrolled = crate::unroller::unroll(&tong, 0);
         let tong_time = crate::timemap::generate_timemap(&tong, 0, &tong_unrolled);
         let tong_chords = analyze_chords(&tong.parts[0], &tong_unrolled, &tong_time);

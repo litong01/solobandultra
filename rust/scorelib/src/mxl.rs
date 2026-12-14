@@ -124,7 +124,7 @@ mod tests {
 
     #[test]
     fn extract_mxl_valid_archive_returns_xml() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sheetmusic/童年.mxl");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sheetmusic/茉莉花.mxl");
         if !path.exists() {
             eprintln!("Skipping extract_mxl_valid_archive_returns_xml: {:?} not found", path);
             return;
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn parse_mxl_valid_returns_score() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sheetmusic/童年.mxl");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sheetmusic/茉莉花.mxl");
         if !path.exists() {
             eprintln!("Skipping parse_mxl_valid_returns_score: {:?} not found", path);
             return;

@@ -15,7 +15,7 @@ fn output_dir() -> PathBuf {
 
 #[test]
 fn render_asa_branca_svg() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let svg = render_file_to_svg(&path, None, 0, None, false).expect("Failed to render asa-branca");
 
     // Basic SVG structure checks
@@ -39,16 +39,16 @@ fn render_asa_branca_svg() {
 
 #[test]
 fn render_tongnian_svg() {
-    let path = sheetmusic_dir().join("童年.mxl");
-    let svg = render_file_to_svg(&path, None, 0, None, false).expect("Failed to render 童年");
+    let path = sheetmusic_dir().join("茉莉花.mxl");
+    let svg = render_file_to_svg(&path, None, 0, None, false).expect("Failed to render 茉莉花");
 
     assert!(svg.starts_with("<svg"));
-    assert!(svg.contains("童年"), "SVG should contain Chinese title");
+    assert!(svg.contains("茉莉花"), "SVG should contain Chinese title");
     assert!(svg.contains("<ellipse"), "SVG should contain noteheads");
 
     let out = output_dir().join("tongnian.svg");
     std::fs::write(&out, &svg).expect("Failed to write SVG");
-    println!("✓ Rendered 童年.svg ({} bytes)", svg.len());
+    println!("✓ Rendered 茉莉花.svg ({} bytes)", svg.len());
     println!("  Output: {}", out.display());
 }
 
@@ -69,7 +69,7 @@ fn render_chopin_trois_valses_svg() {
 
 #[test]
 fn render_produces_valid_svg_dimensions() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let score = parse_file(&path).unwrap();
     let svg = render_score_to_svg(&score, None, None, false, 0);
 
@@ -84,7 +84,7 @@ fn render_narrow_phone_width() {
     // Simulate a phone screen (390pt wide)
     let phone_width = Some(390.0);
 
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let score = parse_file(&path).unwrap();
 
     let svg_wide = render_score_to_svg(&score, None, None, false, 0);
@@ -113,7 +113,7 @@ fn render_narrow_phone_width() {
 
 #[test]
 fn render_blue_bag_folly_svg() {
-    let path = sheetmusic_dir().join("blue-bag-folly.musicxml");
+    let path = sheetmusic_dir().join("greensleeves.musicxml");
     let svg = render_file_to_svg(&path, None, 0, None, false).expect("Failed to render blue-bag-folly");
 
     // Basic SVG structure checks
@@ -143,7 +143,7 @@ fn render_blue_bag_folly_svg() {
 
 #[test]
 fn render_jianpu_asa_branca() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let svg = render_file_to_svg(&path, None, 0, None, true).expect("Failed to render asa-branca in jianpu");
 
     assert!(svg.starts_with("<svg"));
@@ -162,7 +162,7 @@ fn render_jianpu_asa_branca() {
 #[test]
 fn render_jianpu_with_transpose() {
     // Transpose +2 semitones; jianpu scale degrees should reflect concert key so displayed digit matches what you play
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let svg = render_file_to_svg(&path, None, 2, None, true).expect("Failed to render transposed jianpu");
 
     assert!(svg.starts_with("<svg"));
@@ -173,13 +173,13 @@ fn render_jianpu_with_transpose() {
 
 #[test]
 fn render_jianpu_tongnian() {
-    let path = sheetmusic_dir().join("童年.mxl");
-    let svg = render_file_to_svg(&path, None, 0, None, true).expect("Failed to render 童年 in jianpu");
+    let path = sheetmusic_dir().join("茉莉花.mxl");
+    let svg = render_file_to_svg(&path, None, 0, None, true).expect("Failed to render 茉莉花 in jianpu");
 
     assert!(svg.starts_with("<svg"));
-    assert!(svg.contains("童年"));
+    assert!(svg.contains("茉莉花"));
     assert!(svg.contains("1 = "));
-    println!("✓ Rendered 童年 in jianpu ({} bytes)", svg.len());
+    println!("✓ Rendered 茉莉花 in jianpu ({} bytes)", svg.len());
 }
 
 // ═══════════════════════════════════════════════════════════════════════

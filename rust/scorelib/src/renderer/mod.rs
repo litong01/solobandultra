@@ -1192,7 +1192,7 @@ mod tests {
 
     #[test]
     fn render_staff_selection_only_requested_staff() {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sheetmusic/asa-branca.musicxml");
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sheetmusic/auld-lang-syne.musicxml");
         let score = crate::parse_file(&path).unwrap();
         let all_staves = render_score_to_svg(&score, None, None, false, 0);
         let staff_1_only = render_score_to_svg(&score, None, Some(&[1]), false, 0);

@@ -54,7 +54,7 @@ fn render_audio_asa_branca_produces_valid_wav() {
     let sf_data = load_soundfont();
     if sf_data.is_empty() { return; }
 
-    let score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
     let options = MidiOptions::default();
     let midi_bytes = generate_midi_from_score(&score, &options);
     assert!(!midi_bytes.is_empty(), "MIDI should not be empty");
@@ -101,7 +101,7 @@ fn render_audio_with_all_accompaniment() {
     let sf_data = load_soundfont();
     if sf_data.is_empty() { return; }
 
-    let score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
 
     let options = MidiOptions {
         include_melody: true,
@@ -129,7 +129,7 @@ fn render_audio_melody_only_smaller_than_full() {
     let sf_data = load_soundfont();
     if sf_data.is_empty() { return; }
 
-    let score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
 
     let melody_only = MidiOptions { include_metronome: false, ..MidiOptions::default() };
     let full = MidiOptions {
@@ -177,7 +177,7 @@ fn render_audio_from_bytes_end_to_end() {
     let sf_data = load_soundfont();
     if sf_data.is_empty() { return; }
 
-    let musicxml_data = std::fs::read(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let musicxml_data = std::fs::read(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
 
     let options = MidiOptions::default();
     let wav = scorelib::render_audio_from_bytes(&musicxml_data, Some("musicxml"), &options, &sf_data)
@@ -193,7 +193,7 @@ fn render_audio_from_mxl_bytes() {
     let sf_data = load_soundfont();
     if sf_data.is_empty() { return; }
 
-    let mxl_data = std::fs::read(sheetmusic_dir().join("童年.mxl")).unwrap();
+    let mxl_data = std::fs::read(sheetmusic_dir().join("茉莉花.mxl")).unwrap();
 
     let options = MidiOptions::default();
     let wav = scorelib::render_audio_from_bytes(&mxl_data, Some("mxl"), &options, &sf_data)
@@ -211,7 +211,7 @@ fn render_audio_from_mxl_bytes() {
 #[test]
 fn different_energy_levels_produce_different_midi() {
     // This test doesn't need a SoundFont — it only generates MIDI.
-    let score = parse_file(sheetmusic_dir().join("asa-branca.musicxml")).unwrap();
+    let score = parse_file(sheetmusic_dir().join("auld-lang-syne.musicxml")).unwrap();
 
     let make_opts = |energy| MidiOptions {
         include_melody: true,

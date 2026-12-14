@@ -14,8 +14,8 @@ fn sheetmusic_dir() -> PathBuf {
 
 #[test]
 fn parse_asa_branca_musicxml() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
-    let score = parse_file(&path).expect("Failed to parse asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
+    let score = parse_file(&path).expect("Failed to parse auld-lang-syne.musicxml");
 
     assert_score_asa_branca(&score);
 }
@@ -104,7 +104,7 @@ fn assert_score_asa_branca(score: &Score) {
     assert_eq!(pitch1.to_midi(), 60); // C4 = 60
     assert_eq!(pitch2.to_midi(), 62); // D4 = 62
 
-    println!("✓ asa-branca.musicxml parsed successfully");
+    println!("✓ auld-lang-syne.musicxml parsed successfully");
     println!("  Title: {:?}", score.title);
     println!("  Composer: {:?}", score.composer);
     println!("  Parts: {}", score.parts.len());
@@ -119,15 +119,15 @@ fn assert_score_asa_branca(score: &Score) {
 
 #[test]
 fn parse_tongnian_mxl() {
-    let path = sheetmusic_dir().join("童年.mxl");
-    let score = parse_file(&path).expect("Failed to parse 童年.mxl");
+    let path = sheetmusic_dir().join("茉莉花.mxl");
+    let score = parse_file(&path).expect("Failed to parse 茉莉花.mxl");
 
     assert_score_tongnian(&score);
 }
 
 fn assert_score_tongnian(score: &Score) {
     // Metadata
-    assert_eq!(score.title.as_deref(), Some("童年"));
+    assert_eq!(score.title.as_deref(), Some("茉莉花"));
     // Composer may or may not be present depending on the export
     assert_eq!(score.version.as_deref(), Some("4.0"));
 
@@ -164,7 +164,7 @@ fn assert_score_tongnian(score: &Score) {
         total_notes
     );
 
-    println!("✓ 童年.mxl parsed successfully");
+    println!("✓ 茉莉花.mxl parsed successfully");
     println!("  Title: {:?}", score.title);
     println!("  Composer: {:?}", score.composer);
     println!("  Version: {:?}", score.version);
@@ -258,25 +258,25 @@ fn parse_chopin_trois_valses_mxl() {
 #[test]
 fn auto_detect_format() {
     // Test that parse_bytes auto-detects format without extension hint
-    let musicxml_path = sheetmusic_dir().join("asa-branca.musicxml");
+    let musicxml_path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let data = std::fs::read(&musicxml_path).unwrap();
     let score = scorelib::parse_bytes(&data, None).expect("Should auto-detect musicxml");
     assert_eq!(score.title.as_deref(), Some("Asa branca"));
 
-    let mxl_path = sheetmusic_dir().join("童年.mxl");
+    let mxl_path = sheetmusic_dir().join("茉莉花.mxl");
     let data = std::fs::read(&mxl_path).unwrap();
     let score = scorelib::parse_bytes(&data, None).expect("Should auto-detect mxl");
-    assert_eq!(score.title.as_deref(), Some("童年"));
+    assert_eq!(score.title.as_deref(), Some("茉莉花"));
 }
 
 // ─── Blue Bag Folly (mid-piece changes) ─────────────────────────────
 
 #[test]
 fn parse_blue_bag_folly_musicxml() {
-    let path = sheetmusic_dir().join("blue-bag-folly.musicxml");
-    let score = parse_file(&path).expect("Failed to parse blue-bag-folly.musicxml");
+    let path = sheetmusic_dir().join("greensleeves.musicxml");
+    let score = parse_file(&path).expect("Failed to parse greensleeves.musicxml");
 
-    println!("✓ blue-bag-folly.musicxml parsed successfully");
+    println!("✓ greensleeves.musicxml parsed successfully");
     println!("  Title: {:?}", score.title);
     println!("  Parts: {}", score.parts.len());
 
@@ -343,7 +343,7 @@ fn parse_blue_bag_folly_musicxml() {
 
 #[test]
 fn score_to_json_roundtrip() {
-    let path = sheetmusic_dir().join("asa-branca.musicxml");
+    let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
     let score = parse_file(&path).unwrap();
     let json = scorelib::score_to_json(&score).expect("Should serialize to JSON");
 

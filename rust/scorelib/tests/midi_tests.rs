@@ -20,7 +20,7 @@ fn write_test_output(path: &str, data: &[u8]) {
 
 #[test]
 fn unroll_asa_branca_expands_repeats() {
-    let score = parse_file("../../sheetmusic/asa-branca.musicxml").unwrap();
+    let score = parse_file("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
     let unrolled = unroll(&score, 0);
     let raw_count = score.parts[0].measures.len();
 
@@ -35,7 +35,7 @@ fn unroll_asa_branca_expands_repeats() {
 
 #[test]
 fn unroll_blue_bag_folly_handles_ds_al_fine() {
-    let score = parse_file("../../sheetmusic/blue-bag-folly.musicxml").unwrap();
+    let score = parse_file("../../sheetmusic/greensleeves.musicxml").unwrap();
     let unrolled = unroll(&score, 0);
     let raw_count = score.parts[0].measures.len();
 
@@ -65,7 +65,7 @@ fn unroll_chopin_no_repeats() {
 
 #[test]
 fn unroll_tongnian() {
-    let score = parse_file("../../sheetmusic/童年.mxl").unwrap();
+    let score = parse_file("../../sheetmusic/茉莉花.mxl").unwrap();
     let unrolled = unroll(&score, 0);
     let raw_count = score.parts[0].measures.len();
 
@@ -84,7 +84,7 @@ fn unroll_tongnian() {
 
 #[test]
 fn timemap_asa_branca_has_correct_tempo() {
-    let score = parse_file("../../sheetmusic/asa-branca.musicxml").unwrap();
+    let score = parse_file("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
     let unrolled = unroll(&score, 0);
     let timemap = generate_timemap(&score, 0, &unrolled);
 
@@ -114,7 +114,7 @@ fn timemap_asa_branca_has_correct_tempo() {
 
 #[test]
 fn timemap_blue_bag_folly_tempo_changes() {
-    let score = parse_file("../../sheetmusic/blue-bag-folly.musicxml").unwrap();
+    let score = parse_file("../../sheetmusic/greensleeves.musicxml").unwrap();
     let unrolled = unroll(&score, 0);
     let timemap = generate_timemap(&score, 0, &unrolled);
 
@@ -131,7 +131,7 @@ fn timemap_blue_bag_folly_tempo_changes() {
 
 #[test]
 fn debug_blue_bag_folly_structure() {
-    let score = parse_file("../../sheetmusic/blue-bag-folly.musicxml").unwrap();
+    let score = parse_file("../../sheetmusic/greensleeves.musicxml").unwrap();
     let part = &score.parts[0];
 
     println!("=== Measure analysis ===");
@@ -176,7 +176,7 @@ fn timemap_blue_bag_folly_tempo_reverts_after_ds() {
     // CRITICAL: After D.S. jumps back to segno (original measure index 10,
     // which is at 120 BPM), the tempo must revert to 120, not stay at 90
     // (which was set at original measure 14).
-    let score = parse_file("../../sheetmusic/blue-bag-folly.musicxml").unwrap();
+    let score = parse_file("../../sheetmusic/greensleeves.musicxml").unwrap();
     let unrolled = unroll(&score, 0);
     let timemap = generate_timemap(&score, 0, &unrolled);
 
@@ -234,7 +234,7 @@ fn timemap_blue_bag_folly_tempo_reverts_after_ds() {
 
 #[test]
 fn midi_asa_branca_valid_smf() {
-    let score = parse_file("../../sheetmusic/asa-branca.musicxml").unwrap();
+    let score = parse_file("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
     let options = MidiOptions::default(); // melody + metronome
     let midi = generate_midi_from_score(&score, &options);
 
@@ -262,7 +262,7 @@ fn midi_asa_branca_valid_smf() {
 
 #[test]
 fn midi_blue_bag_folly_valid_smf() {
-    let score = parse_file("../../sheetmusic/blue-bag-folly.musicxml").unwrap();
+    let score = parse_file("../../sheetmusic/greensleeves.musicxml").unwrap();
     let options = MidiOptions {
         include_melody: true,
         include_piano: true,
@@ -307,7 +307,7 @@ fn midi_chopin_melody_only() {
 fn midi_dichterliebe_global_tracks_and_filter() {
     use scorelib::discover_global_tracks;
 
-    let score = parse_file("../../sheetmusic/dichterliebe01.musicxml").unwrap();
+    let score = parse_file("../../sheetmusic/brahms-lullaby.musicxml").unwrap();
     assert_eq!(score.parts.len(), 2, "Voice + Piano");
 
     let global = discover_global_tracks(&score);
@@ -423,7 +423,7 @@ fn midi_chopin_with_inferred_accompaniment() {
 
 #[test]
 fn midi_tongnian_with_accompaniment() {
-    let score = parse_file("../../sheetmusic/童年.mxl").unwrap();
+    let score = parse_file("../../sheetmusic/茉莉花.mxl").unwrap();
     let options = MidiOptions {
         include_melody: true,
         include_piano: true,
@@ -530,7 +530,7 @@ fn parse_options_compact_json() {
 
 #[test]
 fn generate_midi_from_musicxml_bytes() {
-    let data = std::fs::read("../../sheetmusic/asa-branca.musicxml").unwrap();
+    let data = std::fs::read("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
     let options = MidiOptions::default();
     let midi = scorelib::generate_midi_from_bytes(&data, Some("musicxml"), &options)
         .expect("generate_midi_from_bytes should succeed");
@@ -543,7 +543,7 @@ fn generate_midi_from_musicxml_bytes() {
 
 #[test]
 fn generate_midi_from_mxl_bytes() {
-    let data = std::fs::read("../../sheetmusic/童年.mxl").unwrap();
+    let data = std::fs::read("../../sheetmusic/茉莉花.mxl").unwrap();
     let options = MidiOptions::default();
     let midi = scorelib::generate_midi_from_bytes(&data, Some("mxl"), &options)
         .expect("generate_midi_from_bytes (MXL) should succeed");
@@ -554,7 +554,7 @@ fn generate_midi_from_mxl_bytes() {
 
 #[test]
 fn generate_midi_from_bytes_auto_detect() {
-    let data = std::fs::read("../../sheetmusic/asa-branca.musicxml").unwrap();
+    let data = std::fs::read("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
     let options = MidiOptions::default();
     let midi = scorelib::generate_midi_from_bytes(&data, None, &options)
         .expect("generate_midi_from_bytes (auto-detect) should succeed");
@@ -565,7 +565,7 @@ fn generate_midi_from_bytes_auto_detect() {
 
 #[test]
 fn generate_midi_from_bytes_with_transpose() {
-    let data = std::fs::read("../../sheetmusic/asa-branca.musicxml").unwrap();
+    let data = std::fs::read("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
     let options_no_trans = MidiOptions::default();
     let options_trans = MidiOptions { transpose: 5, ..MidiOptions::default() };
 
@@ -582,7 +582,7 @@ fn generate_midi_from_bytes_with_transpose() {
 
 #[test]
 fn render_bytes_to_svg_musicxml() {
-    let data = std::fs::read("../../sheetmusic/asa-branca.musicxml").unwrap();
+    let data = std::fs::read("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
     let svg = scorelib::render_bytes_to_svg(&data, Some("musicxml"), None, 0, None, false)
         .expect("render_bytes_to_svg should succeed");
 
@@ -593,7 +593,7 @@ fn render_bytes_to_svg_musicxml() {
 
 #[test]
 fn render_bytes_to_svg_mxl() {
-    let data = std::fs::read("../../sheetmusic/童年.mxl").unwrap();
+    let data = std::fs::read("../../sheetmusic/茉莉花.mxl").unwrap();
     let svg = scorelib::render_bytes_to_svg(&data, Some("mxl"), None, 0, None, false)
         .expect("render_bytes_to_svg (MXL) should succeed");
 
@@ -604,7 +604,7 @@ fn render_bytes_to_svg_mxl() {
 
 #[test]
 fn render_bytes_to_svg_with_transpose() {
-    let data = std::fs::read("../../sheetmusic/asa-branca.musicxml").unwrap();
+    let data = std::fs::read("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
     let svg_orig = scorelib::render_bytes_to_svg(&data, Some("musicxml"), None, 0, None, false).unwrap();
     let svg_trans = scorelib::render_bytes_to_svg(&data, Some("musicxml"), None, 3, None, false).unwrap();
 
@@ -618,7 +618,7 @@ fn render_bytes_to_svg_with_transpose() {
 
 #[test]
 fn render_bytes_to_svg_with_page_width() {
-    let data = std::fs::read("../../sheetmusic/asa-branca.musicxml").unwrap();
+    let data = std::fs::read("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
     let svg_wide = scorelib::render_bytes_to_svg(&data, Some("musicxml"), Some(820.0), 0, None, false).unwrap();
     let svg_narrow = scorelib::render_bytes_to_svg(&data, Some("musicxml"), Some(390.0), 0, None, false).unwrap();
 
@@ -633,7 +633,7 @@ fn render_bytes_to_svg_with_page_width() {
 
 #[test]
 fn playback_map_from_bytes_returns_valid_json() {
-    let data = std::fs::read("../../sheetmusic/asa-branca.musicxml").unwrap();
+    let data = std::fs::read("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
     let json = scorelib::playback_map_from_bytes(&data, Some("musicxml"), None, 0, None, false)
         .expect("playback_map_from_bytes should succeed");
 
