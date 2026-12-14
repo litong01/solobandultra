@@ -13,6 +13,7 @@
 		HH00000000000000000003B1 /* Fonts in Resources */ = {isa = PBXBuildFile; fileRef = HH00000000000000000003A1 /* Fonts */; };
 		AA00000000000000000004B1 /* AudioSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000004A1 /* AudioSessionManager.swift */; };
 		AA00000000000000000005B1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000005A1 /* Assets.xcassets */; };
+		AA00000000000000000008B1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000008A1 /* PrivacyInfo.xcprivacy */; };
 		BB00000000000000000001B1 /* ScoreLibBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000001A1 /* ScoreLibBridge.swift */; };
 		BC00000000000000000002B1 /* ChoirManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC00000000000000000002A1 /* ChoirManager.swift */; };
 		BC00000000000000000004B1 /* CloudChoirClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC00000000000000000004A1 /* CloudChoirClient.swift */; };
@@ -50,6 +51,7 @@
 		AA00000000000000000004A1 /* AudioSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionManager.swift; sourceTree = "<group>"; };
 		AA00000000000000000005A1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA00000000000000000006A1 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA00000000000000000008A1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AA00000000000000000007A1 /* SoloBandUltra.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SoloBandUltra.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB00000000000000000001A1 /* ScoreLibBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreLibBridge.swift; sourceTree = "<group>"; };
 		BB00000000000000000001A1 /* ScoreLibBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreLibBridge.swift; sourceTree = "<group>"; };
@@ -145,6 +147,7 @@
 				CC00000000000000000001A1 /* SheetMusic */,
 				AA00000000000000000005A1 /* Assets.xcassets */,
 				AA00000000000000000006A1 /* Info.plist */,
+				AA00000000000000000008A1 /* PrivacyInfo.xcprivacy */,
 				GG00000000000000000001A1 /* GeneralUser_GS.sf2 */,
 				PP00000000000000000001A1 /* BundleModel.swift */,
 				PP00000000000000000002A1 /* MbkExtractor.h */,
@@ -301,6 +304,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA00000000000000000005B1 /* Assets.xcassets in Resources */,
+				AA00000000000000000008B1 /* PrivacyInfo.xcprivacy in Resources */,
 				CC00000000000000000001B1 /* SheetMusic in Resources */,
 				FF00000000000000000002B1 /* kinde-auth.json in Resources */,
 				GG00000000000000000001B1 /* GeneralUser_GS.sf2 in Resources */,
