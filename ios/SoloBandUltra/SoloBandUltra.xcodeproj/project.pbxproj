@@ -54,7 +54,6 @@
 		AA00000000000000000008A1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AA00000000000000000007A1 /* SoloBandUltra.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SoloBandUltra.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB00000000000000000001A1 /* ScoreLibBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreLibBridge.swift; sourceTree = "<group>"; };
-		BB00000000000000000001A1 /* ScoreLibBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreLibBridge.swift; sourceTree = "<group>"; };
 		BC00000000000000000002A1 /* ChoirManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChoirManager.swift; sourceTree = "<group>"; };
 		BC00000000000000000004A1 /* CloudChoirClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudChoirClient.swift; sourceTree = "<group>"; };
 		BB00000000000000000002A1 /* SoloBandUltra-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "SoloBandUltra-Bridging-Header.h"; sourceTree = "<group>"; };
@@ -133,7 +132,6 @@
 				AA00000000000000000003A1 /* SheetMusicView.swift */,
 				HH00000000000000000003A1 /* Fonts */,
 				AA00000000000000000004A1 /* AudioSessionManager.swift */,
-				BB00000000000000000001A1 /* ScoreLibBridge.swift */,
 				BB00000000000000000001A1 /* ScoreLibBridge.swift */,
 				BC00000000000000000002A1 /* ChoirManager.swift */,
 				BC00000000000000000004A1 /* CloudChoirClient.swift */,
