@@ -813,8 +813,8 @@ struct SettingsSheet: View {
                     // ── 5. Score Rendering ─────────────────────────────
                     SettingsSection(L10n.string("settings_score_rendering", language: selectedLanguageCode)) {
                         VStack(alignment: .leading, spacing: 10) {
-                            // Row 1: Staff + All + Specific staves + narrow entry when Staff & custom
-                            HStack(alignment: .center, spacing: 8) {
+                            // Row 1: Mode (Staff vs Jianpu)
+                            HStack(alignment: .center, spacing: 16) {
                                 Button { scoreRenderingMode = "staff" } label: {
                                     HStack(spacing: 6) {
                                         Image(systemName: scoreRenderingMode == "staff" ? "largecircle.fill.circle" : "circle")
@@ -825,8 +825,23 @@ struct SettingsSheet: View {
                                     .foregroundStyle(.primary)
                                 }
                                 .buttonStyle(.plain)
+
+                                Button { scoreRenderingMode = "jianpu" } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: scoreRenderingMode == "jianpu" ? "largecircle.fill.circle" : "circle")
+                                            .font(.body)
+                                        Text(L10n.string("settings_jianpu", language: selectedLanguageCode))
+                                            .font(.settingsLabel)
+                                    }
+                                    .foregroundStyle(.primary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            // Row 2: Staff selection (applies to both Staff and Jianpu)
+                            HStack(alignment: .center, spacing: 8) {
                                 Button {
-                                    scoreRenderingMode = "staff"
                                     staffStavesOption = "all"
                                     staffStavesList = ""
                                 } label: {
@@ -840,7 +855,6 @@ struct SettingsSheet: View {
                                 }
                                 .buttonStyle(.plain)
                                 Button {
-                                    scoreRenderingMode = "staff"
                                     staffStavesOption = "custom"
                                 } label: {
                                     HStack(spacing: 4) {
@@ -852,41 +866,13 @@ struct SettingsSheet: View {
                                     .foregroundStyle(.primary)
                                 }
                                 .buttonStyle(.plain)
-                                if scoreRenderingMode == "staff" && staffStavesOption == "custom" {
+                                if staffStavesOption == "custom" {
                                     TextField("1,3,4,6", text: $staffStavesList)
                                         .textFieldStyle(.roundedBorder)
                                         .keyboardType(.numbersAndPunctuation)
                                         .frame(width: 80)
                                         .onChange(of: staffStavesList) { newValue in
                                             staffStavesList = newValue.filter { $0.isNumber || $0 == "," }
-                                        }
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            // Row 2: Jianpu + Specific part + narrow entry
-                            HStack(alignment: .center, spacing: 8) {
-                                Button { scoreRenderingMode = "jianpu" } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: scoreRenderingMode == "jianpu" ? "largecircle.fill.circle" : "circle")
-                                            .font(.body)
-                                        Text(L10n.string("settings_jianpu", language: selectedLanguageCode))
-                                            .font(.settingsLabel)
-                                    }
-                                    .foregroundStyle(.primary)
-                                }
-                                .buttonStyle(.plain)
-                                if scoreRenderingMode == "jianpu" {
-                                    Text(L10n.string("settings_specific_staff", language: selectedLanguageCode))
-                                        .font(.settingsLabel)
-                                    TextField("1", text: $jianpuStaffNumber)
-                                        .textFieldStyle(.roundedBorder)
-                                        .keyboardType(.numberPad)
-                                        .frame(width: 40)
-                                        .onChange(of: jianpuStaffNumber) { newValue in
-                                            let firstSegment = newValue.split(separator: ",").first.map(String.init) ?? newValue
-                                            let digitsOnly = firstSegment.filter { $0.isNumber }
-                                            jianpuStaffNumber = String(digitsOnly.prefix(4))
                                         }
                                 }
                             }

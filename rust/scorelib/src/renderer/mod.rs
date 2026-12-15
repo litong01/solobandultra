@@ -39,13 +39,13 @@ use layout::*;
 // Helpers
 // ═══════════════════════════════════════════════════════════════════════
 
-/// When rendering or building the playback map in jianpu mode, the score is
-/// simplified to top layer only (first voice per staff, highest note per chord).
-/// Returns a new Score; use when `use_jianpu` is true so layout and playback map match.
-pub fn simplify_score_for_jianpu(
+/// Resolve `staff_indices_1based` (global 1-based staff indices across all parts) into
+/// `Vec<(part_idx, Vec<staff_num>)>`. Used identically for both staff mode and jianpu mode
+/// (layout, SVG rendering, jianpu simplification, and playback map).
+fn resolve_parts_with_staves(
     score: &Score,
     staff_indices_1based: Option<&[usize]>,
-) -> Score {
+) -> Vec<(usize, Vec<usize>)> {
     let global_staves: Vec<(usize, usize)> = score
         .parts
         .iter()
@@ -55,23 +55,60 @@ pub fn simplify_score_for_jianpu(
             (1..=n).map(move |staff_num| (pidx, staff_num))
         })
         .collect();
-    let one_based = staff_indices_1based
-        .and_then(|l| l.first().copied())
-        .unwrap_or(1);
-    let gi = one_based.saturating_sub(1);
-    let parts_with_staves: Vec<(usize, Vec<usize>)> =
-        if let Some(&(pidx, staff_num)) = global_staves.get(gi) {
-            vec![(pidx, vec![staff_num])]
-        } else if let Some(&first) = global_staves.first() {
-            vec![(first.0, vec![first.1])]
-        } else {
-            return score.clone();
-        };
+
+    match staff_indices_1based {
+        None | Some([]) => score
+            .parts
+            .iter()
+            .enumerate()
+            .map(|(pidx, part)| (pidx, (1..=layout::detect_staves(part)).collect()))
+            .collect(),
+        Some(list) => {
+            let selected: Vec<(usize, usize)> = list
+                .iter()
+                .filter_map(|&one_based| one_based.checked_sub(1))
+                .filter_map(|gi| global_staves.get(gi).copied())
+                .collect();
+            if selected.is_empty() {
+                if let Some(&first) = global_staves.first() {
+                    vec![(first.0, vec![first.1])]
+                } else {
+                    Vec::new()
+                }
+            } else {
+                let mut by_part: std::collections::HashMap<usize, Vec<usize>> =
+                    std::collections::HashMap::new();
+                for (pidx, staff_num) in selected {
+                    by_part.entry(pidx).or_default().push(staff_num);
+                }
+                for staves in by_part.values_mut() {
+                    staves.sort_unstable();
+                    staves.dedup();
+                }
+                let mut result: Vec<(usize, Vec<usize>)> = by_part.into_iter().collect();
+                result.sort_by_key(|&(p, _)| p);
+                result
+            }
+        }
+    }
+}
+
+/// When rendering or building the playback map in jianpu mode, the score is
+/// simplified to top layer only (primary voice per selected staff, non-chord notes).
+/// Returns a new Score; use when `use_jianpu` is true so layout and playback map match.
+pub fn simplify_score_for_jianpu(
+    score: &Score,
+    staff_indices_1based: Option<&[usize]>,
+) -> Score {
+    let parts_with_staves = resolve_parts_with_staves(score, staff_indices_1based);
+    if parts_with_staves.is_empty() {
+        return score.clone();
+    }
     let mut simplified = score.clone();
     for (pidx, staves) in &parts_with_staves {
-        let staff_num = staves.first().copied().unwrap_or(1) as i32;
+        let staff_nums: Vec<i32> = staves.iter().map(|&s| s as i32).collect();
         simplified.parts[*pidx] =
-            crate::top_layer::simplify_part_for_jianpu(&score.parts[*pidx], staff_num);
+            crate::top_layer::simplify_part_for_jianpu_staves(&score.parts[*pidx], &staff_nums);
     }
     simplified
 }
@@ -125,66 +162,10 @@ pub fn render_score_to_svg(
         return empty_svg("No parts in score");
     }
 
-    // Build global staff list: (part_idx, staff_num) for each staff in order.
-    let global_staves: Vec<(usize, usize)> = score
-        .parts
-        .iter()
-        .enumerate()
-        .flat_map(|(pidx, part)| {
-            let n = detect_staves(part);
-            (1..=n).map(move |staff_num| (pidx, staff_num))
-        })
-        .collect();
-
-    let parts_with_staves: Vec<(usize, Vec<usize>)> = if use_jianpu {
-        // Jianpu: exactly one staff (take first from list or default to staff 1).
-        let one_based = staff_indices_1based
-            .and_then(|l| l.first().copied())
-            .unwrap_or(1);
-        let gi = one_based.saturating_sub(1);
-        if let Some(&(pidx, staff_num)) = global_staves.get(gi) {
-            vec![(pidx, vec![staff_num])]
-        } else if let Some(&first) = global_staves.first() {
-            vec![(first.0, vec![first.1])]
-        } else {
-            return empty_svg("No staves in score");
-        }
-    } else {
-        match staff_indices_1based {
-            None | Some([]) => score
-                .parts
-                .iter()
-                .enumerate()
-                .map(|(pidx, part)| (pidx, (1..=detect_staves(part)).collect()))
-                .collect(),
-            Some(list) => {
-                let selected: Vec<(usize, usize)> = list
-                    .iter()
-                    .filter_map(|&one_based| one_based.checked_sub(1))
-                    .filter_map(|gi| global_staves.get(gi).copied())
-                    .collect();
-                if selected.is_empty() {
-                    if let Some(&first) = global_staves.first() {
-                        vec![(first.0, vec![first.1])]
-                    } else {
-                        return empty_svg("No staves in score");
-                    }
-                } else {
-                    let mut by_part: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
-                    for (pidx, staff_num) in selected {
-                        by_part.entry(pidx).or_default().push(staff_num);
-                    }
-                    for staves in by_part.values_mut() {
-                        staves.sort_unstable();
-                        staves.dedup();
-                    }
-                    let mut result: Vec<(usize, Vec<usize>)> = by_part.into_iter().collect();
-                    result.sort_by_key(|&(p, _)| p);
-                    result
-                }
-            }
-        }
-    };
+    let parts_with_staves = resolve_parts_with_staves(score, staff_indices_1based);
+    if parts_with_staves.is_empty() {
+        return empty_svg("No staves in score");
+    }
 
     // Jianpu preprocess: simplify to top layer only (first voice, highest note per chord)
     // so layout and rendering see a single layer and indices align.
@@ -393,7 +374,7 @@ pub fn render_score_to_svg(
             }
         }
 
-        // Bracket spanning ALL staves in the system (if multiple parts)
+        // Bracket spanning ALL staves in the system (if multiple parts or multiple staves)
         if system.parts.len() > 1 || system.total_staves > 1 {
             if let (Some(first_part), Some(last_part)) = (system.parts.first(), system.parts.last()) {
                 let top_y = system_y + first_part.y_offset;
@@ -402,10 +383,18 @@ pub fn render_score_to_svg(
                     + (last_part.num_staves as f64 - 1.0) * (STAFF_HEIGHT + GRAND_STAFF_GAP)
                     + STAFF_HEIGHT;
 
-                svg.line(
-                    sys_prefix_x, top_y, sys_prefix_x, bottom_y,
-                    BARLINE_COLOR, BARLINE_WIDTH,
-                );
+                if use_jianpu {
+                    // Choral-style left system bracket `[` with angled hooks
+                    let bx = sys_prefix_x - 4.0;
+                    svg.line(bx, top_y, bx, bottom_y, BARLINE_COLOR, 2.2);
+                    svg.line(bx, top_y, bx + 6.0, top_y - 4.0, BARLINE_COLOR, 2.0);
+                    svg.line(bx, bottom_y, bx + 6.0, bottom_y + 4.0, BARLINE_COLOR, 2.0);
+                } else {
+                    svg.line(
+                        sys_prefix_x, top_y, sys_prefix_x, bottom_y,
+                        BARLINE_COLOR, BARLINE_WIDTH,
+                    );
+                }
             }
         }
 
@@ -941,65 +930,10 @@ pub fn compute_measure_positions(
         return (Vec::new(), Vec::new());
     }
 
-    let global_staves: Vec<(usize, usize)> = score
-        .parts
-        .iter()
-        .enumerate()
-        .flat_map(|(pidx, part)| {
-            let n = detect_staves(part);
-            (1..=n).map(move |staff_num| (pidx, staff_num))
-        })
-        .collect();
-
-    let parts_with_staves: Vec<(usize, Vec<usize>)> = if use_jianpu {
-        let one_based = staff_indices_1based
-            .and_then(|l| l.first().copied())
-            .unwrap_or(1);
-        let gi = one_based.saturating_sub(1);
-        if let Some(&(pidx, staff_num)) = global_staves.get(gi) {
-            vec![(pidx, vec![staff_num])]
-        } else if let Some(&first) = global_staves.first() {
-            vec![(first.0, vec![first.1])]
-        } else {
-            return (Vec::new(), Vec::new());
-        }
-    } else {
-        match staff_indices_1based {
-            None | Some([]) => score
-                .parts
-                .iter()
-                .enumerate()
-                .map(|(pidx, part)| (pidx, (1..=detect_staves(part)).collect()))
-                .collect(),
-            Some(list) => {
-                let selected: Vec<(usize, usize)> = list
-                    .iter()
-                    .filter_map(|&one_based| one_based.checked_sub(1))
-                    .filter_map(|gi| global_staves.get(gi).copied())
-                    .collect();
-                if selected.is_empty() {
-                    if let Some(&first) = global_staves.first() {
-                        vec![(first.0, vec![first.1])]
-                    } else {
-                        return (Vec::new(), Vec::new());
-                    }
-                } else {
-                    let mut by_part: std::collections::HashMap<usize, Vec<usize>> =
-                        std::collections::HashMap::new();
-                    for (pidx, staff_num) in selected {
-                        by_part.entry(pidx).or_default().push(staff_num);
-                    }
-                    for staves in by_part.values_mut() {
-                        staves.sort_unstable();
-                        staves.dedup();
-                    }
-                    let mut result: Vec<(usize, Vec<usize>)> = by_part.into_iter().collect();
-                    result.sort_by_key(|&(p, _)| p);
-                    result
-                }
-            }
-        }
-    };
+    let parts_with_staves = resolve_parts_with_staves(score, staff_indices_1based);
+    if parts_with_staves.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
 
     let layout = compute_layout_with_staff_filter(score, &parts_with_staves, page_width, use_jianpu);
 

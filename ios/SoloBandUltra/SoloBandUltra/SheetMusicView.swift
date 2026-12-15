@@ -231,20 +231,16 @@ struct SheetMusicView: View {
         let transposeVal = Int32(midiSettings.transpose)
 
         let partsFilter: String?
-        if midiSettings.scoreRenderingMode == "staff" {
-            if midiSettings.staffStavesOption == "all" {
-                partsFilter = nil
-            } else {
-                let list = midiSettings.staffStavesList.split(separator: ",")
-                    .compactMap { seg -> Int? in
-                        let s = seg.filter { $0.isNumber }
-                        return s.isEmpty ? nil : Int(s)
-                    }
-                let sorted = Array(Set(list)).sorted()
-                partsFilter = sorted.isEmpty ? nil : sorted.map(String.init).joined(separator: ",")
-            }
+        if midiSettings.staffStavesOption == "all" {
+            partsFilter = nil
         } else {
-            partsFilter = midiSettings.jianpuStaffNumber.isEmpty ? nil : midiSettings.jianpuStaffNumber
+            let list = midiSettings.staffStavesList.split(separator: ",")
+                .compactMap { seg -> Int? in
+                    let s = seg.filter { $0.isNumber }
+                    return s.isEmpty ? nil : Int(s)
+                }
+            let sorted = Array(Set(list)).sorted()
+            partsFilter = sorted.isEmpty ? nil : sorted.map(String.init).joined(separator: ",")
         }
 
         // Capture resolved file data on the main thread before going to background.

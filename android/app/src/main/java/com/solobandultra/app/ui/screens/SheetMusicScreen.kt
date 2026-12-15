@@ -562,16 +562,13 @@ fun SheetMusicScreen(
 
         val extBytes = if (isExternal) externalFileData else null
 
-        val partsFilter = when {
-            scoreRenderingMode == "staff" && staffStavesOption == "all" -> null
-            scoreRenderingMode == "staff" && staffStavesOption == "custom" -> {
-                val list = staffStavesList.split(',').mapNotNull { seg ->
-                    seg.filter { it.isDigit() }.takeIf { it.isNotEmpty() }?.toIntOrNull()
-                }.distinct().sorted()
-                if (list.isEmpty()) null else list.joinToString(",")
-            }
-            scoreRenderingMode == "jianpu" -> jianpuStaffNumber.takeIf { it.isNotBlank() }
-            else -> null
+        val partsFilter = if (staffStavesOption == "all") {
+            null
+        } else {
+            val list = staffStavesList.split(',').mapNotNull { seg ->
+                seg.filter { it.isDigit() }.takeIf { it.isNotEmpty() }?.toIntOrNull()
+            }.distinct().sorted()
+            if (list.isEmpty()) null else list.joinToString(",")
         }
 
         scope.launch {
@@ -2008,62 +2005,7 @@ stringResourceForLocale(R.string.settings_music),
                         style = settingsLabelStyle(),
                         modifier = Modifier.clickable { scoreRenderingMode = "staff" }
                     )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    RadioButton(
-                        selected = staffStavesOption == "all",
-                        onClick = {
-                            scoreRenderingMode = "staff"
-                            staffStavesOption = "all"
-                            staffStavesList = ""
-                        },
-                        modifier = Modifier.scale(0.72f)
-                    )
-                    Text(
-                        stringResourceForLocale(R.string.settings_all),
-                        style = settingsLabelStyle().copy(fontSize = 11.sp),
-                        modifier = Modifier.clickable {
-                            scoreRenderingMode = "staff"
-                            staffStavesOption = "all"
-                            staffStavesList = ""
-                        }
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    RadioButton(
-                        selected = staffStavesOption == "custom",
-                        onClick = {
-                            scoreRenderingMode = "staff"
-                            staffStavesOption = "custom"
-                        },
-                        modifier = Modifier.scale(0.72f)
-                    )
-                    Text(
-                        stringResourceForLocale(R.string.settings_specific_staves),
-                        style = settingsLabelStyle().copy(fontSize = 11.sp),
-                        modifier = Modifier.clickable {
-                            scoreRenderingMode = "staff"
-                            staffStavesOption = "custom"
-                        }
-                    )
-                    if (scoreRenderingMode == "staff" && staffStavesOption == "custom") {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        OutlinedTextField(
-                            value = staffStavesList,
-                            onValueChange = { new ->
-                                staffStavesList = new.filter { c -> c.isDigit() || c == ',' }
-                            },
-                            placeholder = { Text(stringResourceForLocale(R.string.placeholder_staves), style = settingsLabelStyle()) },
-                            modifier = Modifier.width(100.dp),
-                            singleLine = true
-                        )
-                    }
-                }
-
-                // Row 2: Jianpu + Specific part label + narrow entry
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Start,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                    Spacer(modifier = Modifier.width(16.dp))
                     RadioButton(
                         selected = scoreRenderingMode == "jianpu",
                         onClick = { scoreRenderingMode = "jianpu" }
@@ -2073,23 +2015,55 @@ stringResourceForLocale(R.string.settings_music),
                         style = settingsLabelStyle(),
                         modifier = Modifier.clickable { scoreRenderingMode = "jianpu" }
                     )
-                    if (scoreRenderingMode == "jianpu") {
+                }
+
+                // Row 2: Staff selection (applies to both Staff and Jianpu)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Start,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    RadioButton(
+                        selected = staffStavesOption == "all",
+                        onClick = {
+                            staffStavesOption = "all"
+                            staffStavesList = ""
+                        },
+                        modifier = Modifier.scale(0.72f)
+                    )
+                    Text(
+                        stringResourceForLocale(R.string.settings_all),
+                        style = settingsLabelStyle().copy(fontSize = 11.sp),
+                        modifier = Modifier.clickable {
+                            staffStavesOption = "all"
+                            staffStavesList = ""
+                        }
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    RadioButton(
+                        selected = staffStavesOption == "custom",
+                        onClick = {
+                            staffStavesOption = "custom"
+                        },
+                        modifier = Modifier.scale(0.72f)
+                    )
+                    Text(
+                        stringResourceForLocale(R.string.settings_specific_staves),
+                        style = settingsLabelStyle().copy(fontSize = 11.sp),
+                        modifier = Modifier.clickable {
+                            staffStavesOption = "custom"
+                        }
+                    )
+                    if (staffStavesOption == "custom") {
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            stringResourceForLocale(R.string.settings_specific_staff),
-                            style = settingsLabelStyle()
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
                         OutlinedTextField(
-                            value = jianpuStaffNumber,
+                            value = staffStavesList,
                             onValueChange = { new ->
-                                val firstSegment = new.split(',').firstOrNull() ?: new
-                                jianpuStaffNumber = firstSegment.filter { it.isDigit() }.take(4)
+                                staffStavesList = new.filter { c -> c.isDigit() || c == ',' }
                             },
-                            placeholder = { Text(stringResourceForLocale(R.string.placeholder_jianpu_part), style = settingsLabelStyle()) },
-                            modifier = Modifier.width(48.dp),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                            placeholder = { Text(stringResourceForLocale(R.string.placeholder_staves), style = settingsLabelStyle()) },
+                            modifier = Modifier.width(100.dp),
+                            singleLine = true
                         )
                     }
                 }

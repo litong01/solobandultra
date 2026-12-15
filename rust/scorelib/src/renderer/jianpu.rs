@@ -401,11 +401,24 @@ fn draw_jianpu_dash(svg: &mut SvgBuilder, dash_x: f64, y: f64, font_size: f64) {
     svg.line(dash_x - half, y, dash_x + half, y, NOTE_COLOR, (1.8 * s).max(1.0));
 }
 
+/// Uniform font size and vertical step for a vertically stacked jianpu chord of `count` notes.
+/// Keeps numeral size consistent across single notes and chords, matching printed jianpu scores.
+fn jianpu_chord_layout(count: usize) -> (f64, f64) {
+    let step = if count <= 1 {
+        0.0
+    } else if count <= 3 {
+        24.0
+    } else {
+        22.0
+    };
+    (JIANPU_FONT_SIZE, step)
+}
+
 /// Draw continuous underline spans (1 = eighth, 2 = sixteenth, 3 = 32nd) across consecutive notes.
-fn draw_jianpu_underlines(svg: &mut SvgBuilder, items: &[(f64, u8)], y: f64, font_size: f64) {
+/// Each item is `(x, underlines, bottom_y)` where `bottom_y` is the baseline just under the lowest digit at `x`.
+fn draw_jianpu_underlines(svg: &mut SvgBuilder, items: &[(f64, u8, f64)], font_size: f64) {
     let s = font_size / JIANPU_FONT_SIZE;
     let pad = 6.5 * s;
-    let base_y = y + font_size * 0.48;
     let step = 3.5 * s;
     let sw = (1.5 * s).max(0.8);
 
@@ -419,6 +432,10 @@ fn draw_jianpu_underlines(svg: &mut SvgBuilder, items: &[(f64, u8)], y: f64, fon
                 if let Some(start) = run_start {
                     let x1 = items[start].0 - pad;
                     let x2 = items[i - 1].0 + pad;
+                    let base_y = items[start..i]
+                        .iter()
+                        .map(|it| it.2)
+                        .fold(f64::NEG_INFINITY, f64::max);
                     let ly = base_y + step * ((level - 1) as f64);
                     svg.line(x1, ly, x2, ly, NOTE_COLOR, sw);
                     run_start = None;
@@ -489,9 +506,22 @@ pub(super) fn jianpu_note_y_positions_for_ties(
             i = group_end;
             continue;
         }
-        // Melody-only: all notes at this position share the same y (no chord stacking).
-        for &k in &group_indices {
-            ys[k] = center_y;
+        // Stack chord notes vertically (highest MIDI pitch on top, lowest on bottom).
+        let mut pitched: Vec<(usize, i32)> = group_indices
+            .iter()
+            .filter_map(|&k| measure.notes[k].pitch.as_ref().map(|p| (k, p.to_midi())))
+            .collect();
+        pitched.sort_by_key(|&(_, midi)| std::cmp::Reverse(midi));
+        let count = pitched.len();
+        if count <= 1 {
+            for &k in &group_indices {
+                ys[k] = center_y;
+            }
+        } else {
+            let (_, step) = jianpu_chord_layout(count);
+            for (idx, &(k, _)) in pitched.iter().enumerate() {
+                ys[k] = center_y + (idx as f64 - (count - 1) as f64 / 2.0) * step;
+            }
         }
         i = group_end;
     }
@@ -566,10 +596,10 @@ pub(super) fn render_jianpu_measure(
         );
     }
 
-    // Render each voice-1 note/rest as SVG marks + serif digit; collect underline spans for beaming.
+    // Render each primary-voice note/chord/rest as SVG marks + serif digit; collect underline spans for beaming.
     const X_EPS: f64 = 0.5;
     let mut current_slot_index: f64 = 0.0;
-    let mut underline_items: Vec<(f64, u8)> = Vec::new();
+    let mut underline_items: Vec<(f64, u8, f64)> = Vec::new();
     let mut i = 0;
     while i < measure.notes.len() {
         let note = &measure.notes[i];
@@ -617,7 +647,7 @@ pub(super) fn render_jianpu_measure(
             let (underlines, dot, dashes) = duration_to_jianpu(duration_quarters, note.dot);
             let slot_count = slot_count_for_duration(duration_quarters);
             draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, dot);
-            underline_items.push((nx, underlines));
+            underline_items.push((nx, underlines, jianpu_center_y + JIANPU_FONT_SIZE * 0.48));
             for k in 0..dashes {
                 let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
@@ -628,7 +658,7 @@ pub(super) fn render_jianpu_measure(
         }
 
         if note.grace {
-            // Place grace above the main note (only voice-1 grace notes).
+            // Place grace above the main note (only primary-voice grace notes).
             let main_top = jianpu_center_y - JIANPU_FONT_SIZE / 2.0;
             let grace_y = main_top - JIANPU_GRACE_FONT_SIZE / 2.0 - JIANPU_GRACE_MAIN_GAP;
             for &k in group_voice1.iter() {
@@ -638,7 +668,7 @@ pub(super) fn render_jianpu_measure(
                         let gx = note_positions[k];
                         let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
                         draw_jianpu_note(svg, gx, grace_y, JIANPU_GRACE_FONT_SIZE, digit, octave_dots, accidental, 1, false);
-                        draw_jianpu_underlines(svg, &[(gx, 1)], grace_y, JIANPU_GRACE_FONT_SIZE);
+                        draw_jianpu_underlines(svg, &[(gx, 1, grace_y + JIANPU_GRACE_FONT_SIZE * 0.48)], JIANPU_GRACE_FONT_SIZE);
                     }
                 }
             }
@@ -646,7 +676,7 @@ pub(super) fn render_jianpu_measure(
             continue;
         }
 
-        // Top layer only: among voice-1 notes at this position, pick the highest (if chord).
+        // Among primary-voice notes at this position, sort highest MIDI pitch first for vertical stacking.
         let mut group_notes: Vec<(usize, &crate::model::Note)> = group_voice1
             .iter()
             .map(|&k| (k, &measure.notes[k]))
@@ -656,24 +686,42 @@ pub(super) fn render_jianpu_measure(
             let midi = n.pitch.as_ref().map(|p| p.to_midi()).unwrap_or(0);
             (rest_last, std::cmp::Reverse(midi))
         });
-        let n = group_notes
+        let lead = group_notes
             .first()
             .map(|(_, n)| *n)
             .unwrap_or(note);
-        let duration_quarters = n.duration as f64 / div;
-        let (underlines, suffix_dot, suffix_dashes) = duration_to_jianpu(duration_quarters, n.dot);
+        let duration_quarters = lead.duration as f64 / div;
+        let (underlines, suffix_dot, suffix_dashes) = duration_to_jianpu(duration_quarters, lead.dot);
 
-        if n.rest {
+        let pitched_notes: Vec<&crate::model::Note> = group_notes
+            .iter()
+            .filter_map(|(_, n)| if !n.rest && n.pitch.is_some() { Some(*n) } else { None })
+            .collect();
+
+        if pitched_notes.is_empty() {
             draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, suffix_dot);
-            underline_items.push((nx, underlines));
+            underline_items.push((nx, underlines, jianpu_center_y + JIANPU_FONT_SIZE * 0.48));
             for k in 0..suffix_dashes {
                 let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
             }
-        } else if let Some(ref pitch) = n.pitch {
-            let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
-            draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, digit, octave_dots, accidental, underlines, suffix_dot);
-            underline_items.push((nx, underlines));
+        } else {
+            let count = pitched_notes.len();
+            let (font_size, step) = jianpu_chord_layout(count);
+            let mut max_bottom_y = jianpu_center_y + font_size * 0.48;
+            for (idx, pn) in pitched_notes.iter().enumerate() {
+                let ny = jianpu_center_y + (idx as f64 - (count - 1) as f64 / 2.0) * step;
+                let is_bottom = idx + 1 == count;
+                if let Some(ref pitch) = pn.pitch {
+                    let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
+                    let note_underlines = if is_bottom { underlines } else { 0 };
+                    draw_jianpu_note(svg, nx, ny, font_size, digit, octave_dots, accidental, note_underlines, suffix_dot);
+                }
+                if is_bottom {
+                    max_bottom_y = ny + font_size * 0.48;
+                }
+            }
+            underline_items.push((nx, underlines, max_bottom_y));
             for k in 0..suffix_dashes {
                 let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
@@ -717,5 +765,5 @@ pub(super) fn render_jianpu_measure(
         i = group_end;
     }
 
-    draw_jianpu_underlines(svg, &underline_items, jianpu_center_y, JIANPU_FONT_SIZE);
+    draw_jianpu_underlines(svg, &underline_items, JIANPU_FONT_SIZE);
 }
