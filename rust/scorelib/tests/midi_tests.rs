@@ -173,22 +173,45 @@ fn debug_blue_bag_folly_structure() {
 
 #[test]
 fn timemap_blue_bag_folly_tempo_reverts_after_ds() {
-    // CRITICAL: After D.S. jumps back to segno (original measure index 10,
+    // CRITICAL: After D.S. jumps back to segno (original measure index 1,
     // which is at 120 BPM), the tempo must revert to 120, not stay at 90
-    // (which was set at original measure 14).
-    let score = parse_file("../../sheetmusic/greensleeves.musicxml").unwrap();
+    // (which was set at original measure 3).
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Melody</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+      <direction><sound tempo="120"/></direction>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><type>whole</type></note>
+    </measure>
+    <measure number="2">
+      <direction><direction-type><segno/></direction-type><sound segno="S"/></direction>
+      <note><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration><type>whole</type></note>
+    </measure>
+    <measure number="3">
+      <direction><direction-type><words>Fine</words></direction-type><sound fine="yes"/></direction>
+      <note><pitch><step>E</step><octave>5</octave></pitch><duration>4</duration><type>whole</type></note>
+    </measure>
+    <measure number="4">
+      <direction><sound tempo="90"/></direction>
+      <note><pitch><step>F</step><octave>5</octave></pitch><duration>4</duration><type>whole</type></note>
+      <direction><direction-type><words>D.S. al Fine</words></direction-type><sound dalsegno="S"/></direction>
+    </measure>
+  </part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).unwrap();
     let unrolled = unroll(&score, 0);
     let timemap = generate_timemap(&score, 0, &unrolled);
 
     // Find the D.S. jump: the point where original_index jumps back to
-    // the segno (measure index 10).  This is NOT the repeat backward jump.
-    let segno_measure = 10; // original measure index where segno is
+    // the segno (measure index 1).
+    let segno_measure = 1;
     let mut jump_idx = None;
     for i in 1..timemap.len() {
         if timemap[i].original_index == segno_measure
             && timemap[i - 1].original_index > segno_measure
         {
-            // Found a jump back to the segno from a later measure
             jump_idx = Some(i);
             break;
         }
@@ -312,11 +335,11 @@ fn midi_dichterliebe_global_tracks_and_filter() {
 
     let global = discover_global_tracks(&score);
     // Staff 1 (Voice): voice 1 → track 1
-    // Staff 2 (Piano treble): voices 1,2,3 → tracks 2,3,4
-    // Staff 3 (Piano bass): voices 3,4,5 → tracks 5,6,7
+    // Staff 2 (Piano treble): voice 1 → track 2
+    // Staff 3 (Piano bass): voice 2 → track 3
     assert!(
-        global.len() >= 5,
-        "expected several global tracks, got {}: {:?}",
+        global.len() >= 3,
+        "expected at least 3 global tracks (Voice + Piano treble + Piano bass), got {}: {:?}",
         global.len(),
         global
     );

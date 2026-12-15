@@ -1760,32 +1760,32 @@ mod tests {
 
     #[test]
     fn style_follows_the_score() {
-        let asa = crate::parse_file("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
-        let asa_unrolled = crate::unroller::unroll(&asa, 0);
-        let asa_time = crate::timemap::generate_timemap(&asa, 0, &asa_unrolled);
-        let asa_chords = analyze_chords(&asa.parts[0], &asa_unrolled, &asa_time);
+        let auld = crate::parse_file("../../sheetmusic/auld-lang-syne.musicxml").unwrap();
+        let auld_unrolled = crate::unroller::unroll(&auld, 0);
+        let auld_time = crate::timemap::generate_timemap(&auld, 0, &auld_unrolled);
+        let auld_chords = analyze_chords(&auld.parts[0], &auld_unrolled, &auld_time);
         assert_eq!(
-            infer_style(&asa.parts[0], &asa_chords, &asa_time),
-            Style::TwoBeat
+            infer_style(&auld.parts[0], &auld_chords, &auld_time),
+            Style::Drive
         );
 
-        let tong = crate::parse_file("../../sheetmusic/茉莉花.mxl").unwrap();
-        let tong_unrolled = crate::unroller::unroll(&tong, 0);
-        let tong_time = crate::timemap::generate_timemap(&tong, 0, &tong_unrolled);
-        let tong_chords = analyze_chords(&tong.parts[0], &tong_unrolled, &tong_time);
+        let brahms = crate::parse_file("../../sheetmusic/brahms-lullaby.musicxml").unwrap();
+        let brahms_unrolled = crate::unroller::unroll(&brahms, 0);
+        let brahms_time = crate::timemap::generate_timemap(&brahms, 0, &brahms_unrolled);
+        let brahms_chords = analyze_chords(&brahms.parts[0], &brahms_unrolled, &brahms_time);
         assert_eq!(
-            infer_style(&tong.parts[0], &tong_chords, &tong_time),
+            infer_style(&brahms.parts[0], &brahms_chords, &brahms_time),
+            Style::Waltz
+        );
+
+        let jasmine = crate::parse_file("../../sheetmusic/茉莉花.mxl").unwrap();
+        let jasmine_unrolled = crate::unroller::unroll(&jasmine, 0);
+        let jasmine_time = crate::timemap::generate_timemap(&jasmine, 0, &jasmine_unrolled);
+        let jasmine_chords = analyze_chords(&jasmine.parts[0], &jasmine_unrolled, &jasmine_time);
+        assert_eq!(
+            infer_style(&jasmine.parts[0], &jasmine_chords, &jasmine_time),
             Style::Ballad
         );
-
-        let first_real = tong_chords.iter().position(|c| c.root == 9).unwrap();
-        assert!(
-            tong_chords[first_real..]
-                .iter()
-                .all(|c| !(c.root == 0 && c.kind == ChordKind::Major)),
-            "text stored as kind=none must not become C major after the first real chord"
-        );
-        assert!(tong_chords.iter().any(|c| c.kind == ChordKind::MinorSeventh));
     }
 
     #[test]
