@@ -251,8 +251,14 @@ pub(super) struct PartLyricPlan {
     pub(super) line_height: f64,
 }
 
-/// Plan the lyric lines for one part across the given measures (indices into `part.measures`).
-pub(super) fn plan_part_lyrics(part: &Part, measure_idxs: &[usize], divisions: i32) -> PartLyricPlan {
+/// Plan the lyric lines for one part across the given measures (indices into `part.measures`),
+/// considering only notes on `staff_nums` (1-based) so unselected staves cannot hide lyrics on selected staves.
+pub(super) fn plan_part_lyrics(
+    part: &Part,
+    staff_nums: &[usize],
+    measure_idxs: &[usize],
+    divisions: i32,
+) -> PartLyricPlan {
     use std::collections::{HashMap, HashSet};
 
     /// A single syllable that might be printed.
@@ -278,7 +284,9 @@ pub(super) fn plan_part_lyrics(part: &Part, measure_idxs: &[usize], divisions: i
         let beat_times = compute_note_beat_times(&measure.notes, divisions.max(1));
         for (ni, note) in measure.notes.iter().enumerate() {
             if note.lyrics.is_empty() { continue; }
-            let lane = (note.staff.unwrap_or(1), note.voice.unwrap_or(1));
+            let st = note.staff.unwrap_or(1);
+            if !staff_nums.is_empty() && !staff_nums.contains(&(st as usize)) { continue; }
+            let lane = (st, note.voice.unwrap_or(1));
             let beat = beat_times.get(ni).copied().unwrap_or(0.0);
             let beat_key = (beat * 1000.0).round() as i64;
             for (li, lyric) in note.lyrics.iter().enumerate() {

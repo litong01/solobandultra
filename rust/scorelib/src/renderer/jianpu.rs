@@ -626,10 +626,35 @@ pub(super) fn render_jianpu_measure(
             continue;
         }
 
-        let all_rests = group_indices.iter().all(|&k| measure.notes[k].rest);
+        let (grace_indices, main_indices): (Vec<usize>, Vec<usize>) = group_indices
+            .iter()
+            .copied()
+            .partition(|&k| measure.notes[k].grace);
+
+        if !grace_indices.is_empty() {
+            // Place any grace notes at this position above the main note.
+            let main_top = jianpu_center_y - JIANPU_FONT_SIZE / 2.0;
+            let grace_y = main_top - JIANPU_GRACE_FONT_SIZE / 2.0 - JIANPU_GRACE_MAIN_GAP;
+            for &k in &grace_indices {
+                let grace_note = &measure.notes[k];
+                if let Some(ref pitch) = grace_note.pitch {
+                    let gx = note_positions[k];
+                    let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
+                    draw_jianpu_note(svg, gx, grace_y, JIANPU_GRACE_FONT_SIZE, digit, octave_dots, accidental, 1, false);
+                    draw_jianpu_underlines(svg, &[(gx, 1, grace_y + JIANPU_GRACE_FONT_SIZE * 0.48)], JIANPU_GRACE_FONT_SIZE);
+                }
+            }
+            if main_indices.is_empty() {
+                i += 1;
+                continue;
+            }
+        }
+
+        let all_rests = main_indices.iter().all(|&k| measure.notes[k].rest);
         if all_rests {
-            let duration_quarters = note.duration as f64 / div;
-            let (underlines, dot, dashes) = duration_to_jianpu(duration_quarters, note.dot);
+            let lead_rest = &measure.notes[main_indices[0]];
+            let duration_quarters = lead_rest.duration as f64 / div;
+            let (underlines, dot, dashes) = duration_to_jianpu(duration_quarters, lead_rest.dot);
             let slot_count = slot_count_for_duration(duration_quarters);
             draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, dot);
             underline_items.push((nx, underlines, jianpu_center_y + JIANPU_FONT_SIZE * 0.48));
@@ -637,34 +662,15 @@ pub(super) fn render_jianpu_measure(
                 let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
             }
-            if note.voice.unwrap_or(TOP_VOICE) == primary_voice {
+            if main_indices.iter().any(|&k| measure.notes[k].voice.unwrap_or(TOP_VOICE) == primary_voice) {
                 current_slot_index += slot_count;
             }
             i += 1;
             continue;
         }
 
-        if group_indices.iter().all(|&k| measure.notes[k].grace) {
-            // Place grace above the main note.
-            let main_top = jianpu_center_y - JIANPU_FONT_SIZE / 2.0;
-            let grace_y = main_top - JIANPU_GRACE_FONT_SIZE / 2.0 - JIANPU_GRACE_MAIN_GAP;
-            for &k in group_indices.iter() {
-                let grace_note = &measure.notes[k];
-                if grace_note.grace {
-                    if let Some(ref pitch) = grace_note.pitch {
-                        let gx = note_positions[k];
-                        let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
-                        draw_jianpu_note(svg, gx, grace_y, JIANPU_GRACE_FONT_SIZE, digit, octave_dots, accidental, 1, false);
-                        draw_jianpu_underlines(svg, &[(gx, 1, grace_y + JIANPU_GRACE_FONT_SIZE * 0.48)], JIANPU_GRACE_FONT_SIZE);
-                    }
-                }
-            }
-            i += 1;
-            continue;
-        }
-
-        // Among all notes on this staff at this position, sort highest MIDI pitch first for vertical stacking.
-        let mut group_notes: Vec<(usize, &crate::model::Note)> = group_indices
+        // Among all non-grace notes on this staff at this position, sort highest MIDI pitch first for vertical stacking.
+        let mut group_notes: Vec<(usize, &crate::model::Note)> = main_indices
             .iter()
             .map(|&k| (k, &measure.notes[k]))
             .collect();

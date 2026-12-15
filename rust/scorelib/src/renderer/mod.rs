@@ -167,15 +167,9 @@ pub fn render_score_to_svg(
         return empty_svg("No staves in score");
     }
 
-    // Jianpu preprocess: simplify to top layer only (first voice, highest note per chord)
-    // so layout and rendering see a single layer and indices align.
-    let simplified_score;
-    let score_for_render: &Score = if use_jianpu {
-        simplified_score = simplify_score_for_jianpu(score, staff_indices_1based);
-        &simplified_score
-    } else {
-        score
-    };
+    // Render directly from the parsed MusicXML score in both staff and jianpu modes
+    // so no notes, voices, or lyrics are ever dropped on any selected staff.
+    let score_for_render: &Score = score;
 
     let layout = compute_layout_with_staff_filter(score_for_render, &parts_with_staves, page_width, use_jianpu);
 
@@ -481,10 +475,10 @@ pub fn render_score_to_svg(
         };
         let lyrics_base_y = dir_words_y + dir_words_offset;
 
-        // ── Staff mode: each part's direction words and lyric block sit directly below its own staves ──
+        // ── Both staff and jianpu modes: each part's direction words and lyric block sit below its own staves ──
         let mut part_dir_words_y: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
         let mut part_lyrics_base_y: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
-        if !use_jianpu {
+        {
             let measure_idxs: Vec<usize> = system.measures.iter().map(|ml| ml.measure_idx).collect();
             for part_info in &system.parts {
                 let pidx = part_info.part_idx;
@@ -494,15 +488,27 @@ pub fn render_score_to_svg(
                     + part_info.y_offset
                     + (part_info.num_staves as f64 - 1.0) * (STAFF_HEIGHT + GRAND_STAFF_GAP);
                 let mut lowest = bottom_top + STAFF_HEIGHT;
-                for &mi in &measure_idxs {
+                for ml_pre in &system.measures {
+                    let mi = ml_pre.measure_idx;
                     if mi >= score_for_render.parts[pidx].measures.len() { continue; }
                     let measure = &score_for_render.parts[pidx].measures[mi];
-                    let y = measure_lowest_note_y(
-                        measure, bottom_top,
-                        ps.clefs.get(bottom_staff_num).and_then(|c| c.as_ref()),
-                        ps.transpose_octave + ps.octave_shift,
-                        Some(bottom_staff_num as i32),
-                    );
+                    let y = if use_jianpu {
+                        let note_xs = note_x_positions_from_beat_map(
+                            &measure.notes, ps.divisions, &ml_pre.beat_x_map,
+                        );
+                        let ys = jianpu::jianpu_note_y_positions_for_ties(
+                            measure, bottom_staff_num as i32, &note_xs, bottom_top,
+                        );
+                        ys.into_iter()
+                            .fold(bottom_top + STAFF_HEIGHT, |acc, ny| acc.max(ny + 12.0))
+                    } else {
+                        measure_lowest_note_y(
+                            measure, bottom_top,
+                            ps.clefs.get(bottom_staff_num).and_then(|c| c.as_ref()),
+                            ps.transpose_octave + ps.octave_shift,
+                            Some(bottom_staff_num as i32),
+                        )
+                    };
                     if y > lowest { lowest = y; }
                 }
                 let below = max_below_dir_count(&score_for_render.parts[pidx], &measure_idxs);
@@ -856,28 +862,15 @@ pub fn render_score_to_svg(
                     // Barlines (per-staff): repeat signs and bar lines on each staff
                     render_barlines(&mut svg, measure, mx, mw, staff_y);
 
-                    // Lyrics: x = note position. For jianpu, numerals are centered at note_xs[i]
-                    // and note_ys provides the chord-aware Y baseline.
-                    let note_ys = if use_jianpu {
-                        jianpu_note_ys.as_deref()
-                    } else {
-                        None
-                    };
-                    // Staff mode: this voice's syllables go in the part's lyric block (plan);
-                    // jianpu keeps placing each numeral's lyric under its note.
-                    let (lyrics_y, lyric_plan) = if use_jianpu {
-                        (lyrics_base_y, None)
-                    } else {
-                        (
-                            part_lyrics_base_y.get(&pidx).copied().unwrap_or(lyrics_base_y),
-                            Some((&part_info.lyric_plan, ml.measure_idx)),
-                        )
-                    };
+                    // Both staff and jianpu modes place each voice's syllables in the part's
+                    // lyric block (plan) below the part's staves, so lyrics never collide with
+                    // stacked numerals and no lyrics are lost regardless of staff selection.
+                    let lyrics_y = part_lyrics_base_y.get(&pidx).copied().unwrap_or(lyrics_base_y);
                     render_lyrics(
                         &mut svg, measure, &note_xs,
                         lyrics_y, staff_filter,
-                        note_ys.as_deref(),
-                        lyric_plan,
+                        None,
+                        Some((&part_info.lyric_plan, ml.measure_idx)),
                     );
                 }
 

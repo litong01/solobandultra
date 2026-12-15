@@ -283,3 +283,85 @@ fn render_two_voices_lyrics_stack_and_shared_words_print_once() {
     let alto_y = y_of(">a-<");
     assert!(alto_y > praise_y, "alto line ({alto_y}) should sit below soprano verse 2 ({praise_y})");
 }
+
+/// Two-staff SATB score (Soprano+Alto on Staff 1, Tenor+Bass on Staff 2) with both shared and
+/// distinct lyrics: verify that neither staff nor jianpu drops any notes or lyrics when rendering
+/// All staves, Staff 1 only, or Staff 2 only.
+#[test]
+fn render_satb_never_drops_notes_or_lyrics_in_staff_or_jianpu() {
+    fn note(step: &str, oct: i32, voice: i32, staff: i32, lyrics: &[(i32, &str)]) -> String {
+        let mut s = format!(
+            "<note><pitch><step>{step}</step><octave>{oct}</octave></pitch><duration>4</duration><type>whole</type><voice>{voice}</voice><staff>{staff}</staff>"
+        );
+        for (num, text) in lyrics {
+            s.push_str(&format!("<lyric number=\"{num}\"><syllabic>single</syllabic><text>{text}</text></lyric>"));
+        }
+        s.push_str("</note>");
+        s
+    }
+    let attrs = "<attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves><clef number=\"1\"><sign>G</sign><line>2</line></clef><clef number=\"2\"><sign>F</sign><line>4</line></clef></attributes>";
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<score-partwise version=\"3.1\">
+<part-list><score-part id=\"P1\"><part-name>SATB</part-name></score-part></part-list>
+<part id=\"P1\">
+<measure number=\"1\">{attrs}
+{}
+<backup><duration>4</duration></backup>
+{}
+<backup><duration>4</duration></backup>
+{}
+<backup><duration>4</duration></backup>
+{}
+</measure>
+</part>
+</score-partwise>",
+        // Staff 1: Soprano (G5 = 5, "Sop") + Alto (E4 = 3, "Alt")
+        note("G", 5, 1, 1, &[(1, "Shared"), (2, "Sop")]),
+        note("E", 4, 2, 1, &[(1, "Alt")]),
+        // Staff 2: Tenor (C4 = 1, "Shared" + "Ten") + Bass (F3 = 4, "Bas")
+        note("C", 4, 5, 2, &[(1, "Shared"), (2, "Ten")]),
+        note("F", 3, 6, 2, &[(1, "Bas")]),
+    );
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+
+    for use_jianpu in [false, true] {
+        let mode = if use_jianpu { "jianpu" } else { "staff" };
+
+        // All staves: every distinct lyric is present; "Shared" prints once.
+        let svg_all = scorelib::render_score_to_svg(&score, Some(700.0), None, use_jianpu, 0);
+        assert_eq!(svg_all.matches(">Shared<").count(), 1, "{mode} all: Shared should print once");
+        assert_eq!(svg_all.matches(">Sop<").count(), 1, "{mode} all: Sop missing");
+        assert_eq!(svg_all.matches(">Alt<").count(), 1, "{mode} all: Alt missing");
+        assert_eq!(svg_all.matches(">Ten<").count(), 1, "{mode} all: Ten missing");
+        assert_eq!(svg_all.matches(">Bas<").count(), 1, "{mode} all: Bas missing");
+        if use_jianpu {
+            // All four scale degrees (5, 3, 1, 4) must be rendered.
+            for d in ["5", "3", "1", "4"] {
+                assert!(svg_all.contains(&format!(">{d}<")), "jianpu all: missing numeral {d}");
+            }
+        }
+
+        // Staff 1 only: Soprano + Alto notes & lyrics present, Staff 2 excluded.
+        let svg_s1 = scorelib::render_score_to_svg(&score, Some(700.0), Some(&[1]), use_jianpu, 0);
+        assert_eq!(svg_s1.matches(">Shared<").count(), 1, "{mode} s1: Shared missing");
+        assert_eq!(svg_s1.matches(">Sop<").count(), 1, "{mode} s1: Sop missing");
+        assert_eq!(svg_s1.matches(">Alt<").count(), 1, "{mode} s1: Alt missing");
+        assert_eq!(svg_s1.matches(">Ten<").count(), 0, "{mode} s1: Ten should not appear");
+        assert_eq!(svg_s1.matches(">Bas<").count(), 0, "{mode} s1: Bas should not appear");
+        if use_jianpu {
+            assert!(svg_s1.contains(">5<") && svg_s1.contains(">3<"), "jianpu s1: missing S/A notes");
+        }
+
+        // Staff 2 only: Tenor + Bass notes & lyrics present (including "Shared", NOT stolen by Staff 1!).
+        let svg_s2 = scorelib::render_score_to_svg(&score, Some(700.0), Some(&[2]), use_jianpu, 0);
+        assert_eq!(svg_s2.matches(">Shared<").count(), 1, "{mode} s2: Shared was lost when Staff 1 was unselected!");
+        assert_eq!(svg_s2.matches(">Ten<").count(), 1, "{mode} s2: Ten missing");
+        assert_eq!(svg_s2.matches(">Bas<").count(), 1, "{mode} s2: Bas missing");
+        assert_eq!(svg_s2.matches(">Sop<").count(), 0, "{mode} s2: Sop should not appear");
+        assert_eq!(svg_s2.matches(">Alt<").count(), 0, "{mode} s2: Alt should not appear");
+        if use_jianpu {
+            assert!(svg_s2.contains(">1<") && svg_s2.contains(">4<"), "jianpu s2: missing T/B notes");
+        }
+    }
+}

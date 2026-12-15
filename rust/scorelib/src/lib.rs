@@ -332,12 +332,7 @@ pub fn playback_map_from_score(
     staff_indices_1based: Option<&[usize]>,
     use_jianpu: bool,
 ) -> String {
-    let map = if use_jianpu {
-        let simplified = renderer::simplify_score_for_jianpu(score, staff_indices_1based);
-        generate_playback_map(&simplified, page_width, staff_indices_1based, use_jianpu)
-    } else {
-        generate_playback_map(score, page_width, staff_indices_1based, use_jianpu)
-    };
+    let map = generate_playback_map(score, page_width, staff_indices_1based, use_jianpu);
     playback::playback_map_to_json(&map)
 }
 

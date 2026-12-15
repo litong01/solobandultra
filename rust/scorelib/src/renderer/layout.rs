@@ -592,27 +592,22 @@ pub(super) fn compute_layout_with_staff_filter(
         for (i, (pidx, staff_nums)) in parts_with_staves.iter().enumerate() {
             let num_staves = staff_nums.len();
 
-            // Staff mode: each part reserves its own lyric block below its staves, sized to the
-            // lines its voices use in this system. Jianpu keeps the system-wide reservation below.
-            let (lyric_plan, lyric_extra) = if use_jianpu {
-                (PartLyricPlan::default(), 0.0)
+            // Both staff and jianpu modes: each part reserves its own lyric block below its staves,
+            // sized to the lines its voices actually use on the selected staves in this system.
+            let part = &score.parts[*pidx];
+            let lyric_plan = plan_part_lyrics(part, staff_nums, &system_measure_idxs, divisions_per_part[*pidx]);
+            let below = max_below_dir_count(part, &system_measure_idxs);
+            let dir_extra = if lyric_plan.total_lines > 0 && below > 0 {
+                DIRECTION_WORDS_HEIGHT + (below as f64 - 1.0) * DIRECTION_WORDS_LINE_HEIGHT
             } else {
-                let part = &score.parts[*pidx];
-                let plan = plan_part_lyrics(part, &system_measure_idxs, divisions_per_part[*pidx]);
-                let below = max_below_dir_count(part, &system_measure_idxs);
-                let dir_extra = if plan.total_lines > 0 && below > 0 {
-                    DIRECTION_WORDS_HEIGHT + (below as f64 - 1.0) * DIRECTION_WORDS_LINE_HEIGHT
-                } else {
-                    0.0
-                };
-                let extra = if plan.total_lines > 0 {
-                    LYRICS_MIN_Y_BELOW_STAFF - STAFF_HEIGHT
-                        + plan.total_lines as f64 * plan.line_height
-                        + dir_extra
-                } else {
-                    0.0
-                };
-                (plan, extra)
+                0.0
+            };
+            let lyric_extra = if lyric_plan.total_lines > 0 {
+                LYRICS_MIN_Y_BELOW_STAFF - STAFF_HEIGHT
+                    + lyric_plan.total_lines as f64 * lyric_plan.line_height
+                    + dir_extra
+            } else {
+                0.0
             };
 
             parts_info.push(PartStaffInfo {
@@ -634,58 +629,6 @@ pub(super) fn compute_layout_with_staff_filter(
             }
         }
 
-        let mut max_lyric_verses = 0i32;
-        let mut has_cjk_lyrics = false;
-        for ml_check in &measures {
-            for (pidx, _) in parts_with_staves {
-                if ml_check.measure_idx < score.parts[*pidx].measures.len() {
-                    for note in &score.parts[*pidx].measures[ml_check.measure_idx].notes {
-                        for lyric in &note.lyrics {
-                            max_lyric_verses = max_lyric_verses.max(lyric.number);
-                            if has_cjk(&lyric.text) {
-                                has_cjk_lyrics = true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        let mut max_below_dir_lines: usize = 0;
-        for ml_check2 in &measures {
-            for (pidx, _) in parts_with_staves {
-                if ml_check2.measure_idx < score.parts[*pidx].measures.len() {
-                    let count = score.parts[*pidx].measures[ml_check2.measure_idx].directions.iter()
-                        .filter(|dir| {
-                            dir.placement.as_deref() == Some("below")
-                                && dir.words.as_ref().map_or(false, |w: &String| !w.is_empty() && !is_jump_text(w))
-                        })
-                        .count();
-                    if count > max_below_dir_lines {
-                        max_below_dir_lines = count;
-                    }
-                }
-            }
-        }
-
-        let dir_words_extra = if max_below_dir_lines > 0 && max_lyric_verses > 0 {
-            DIRECTION_WORDS_HEIGHT + (max_below_dir_lines as f64 - 1.0) * DIRECTION_WORDS_LINE_HEIGHT
-        } else {
-            0.0
-        };
-
-        let lyrics_line_height = if has_cjk_lyrics {
-            LYRICS_LINE_HEIGHT_CJK
-        } else {
-            LYRICS_LINE_HEIGHT
-        };
-        let lyrics_extra = if use_jianpu && max_lyric_verses > 0 {
-            LYRICS_MIN_Y_BELOW_STAFF - STAFF_HEIGHT + max_lyric_verses as f64 * lyrics_line_height
-                + dir_words_extra
-        } else {
-            0.0
-        };
-
         systems.push(SystemLayout {
             y: current_y,
             x_start,
@@ -698,7 +641,7 @@ pub(super) fn compute_layout_with_staff_filter(
         });
 
         let system_height = y_offset;
-        current_y += system_height + lyrics_extra + SYSTEM_SPACING;
+        current_y += system_height + SYSTEM_SPACING;
     }
 
     let total_height = current_y + 40.0;
