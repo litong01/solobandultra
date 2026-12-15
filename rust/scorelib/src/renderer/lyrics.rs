@@ -100,18 +100,26 @@ pub(super) struct LyricEvent {
     pub(super) is_last: bool,
 }
 
-/// Collect per-beat lyric events for a single measure across all parts.
-pub(super) fn collect_lyric_events(parts: &[Part], mi: usize, divisions_map: &[i32]) -> Vec<LyricEvent> {
+/// Collect per-beat lyric events for a single measure across the selected parts and staves.
+pub(super) fn collect_lyric_events(
+    parts: &[Part],
+    parts_with_staves: &[(usize, Vec<usize>)],
+    mi: usize,
+    divisions_map: &[i32],
+) -> Vec<LyricEvent> {
     let mut events: Vec<LyricEvent> = Vec::new();
 
-    for (pidx, part) in parts.iter().enumerate() {
+    for (pidx, staff_nums) in parts_with_staves {
+        let part = &parts[*pidx];
         if mi >= part.measures.len() { continue; }
-        let divisions = divisions_map.get(pidx).copied().unwrap_or(1).max(1);
+        let divisions = divisions_map.get(*pidx).copied().unwrap_or(1).max(1);
         let measure = &part.measures[mi];
         let beat_times = compute_note_beat_times(&measure.notes, divisions);
 
         for (i, note) in measure.notes.iter().enumerate() {
             if note.lyrics.is_empty() { continue; }
+            let st = note.staff.unwrap_or(1) as usize;
+            if !staff_nums.is_empty() && !staff_nums.contains(&st) { continue; }
             let w = note.lyrics.iter()
                 .map(|l| {
                     let sz = if has_cjk(&l.text) { LYRICS_FONT_SIZE_CJK } else { LYRICS_FONT_SIZE };
@@ -168,14 +176,15 @@ pub(super) fn lyric_pair_min_spacing(left: &LyricEvent, right: &LyricEvent) -> f
     left.text_width / 2.0 + gap + right_half
 }
 
-/// Compute the minimum measure width needed to accommodate lyrics.
+/// Compute the minimum measure width needed to accommodate lyrics on the selected staves.
 pub(super) fn lyrics_min_measure_width(
     parts: &[Part],
+    parts_with_staves: &[(usize, Vec<usize>)],
     mi: usize,
     divisions_map: &[i32],
     beat_based_width: f64,
 ) -> f64 {
-    let events = collect_lyric_events(parts, mi, divisions_map);
+    let events = collect_lyric_events(parts, parts_with_staves, mi, divisions_map);
     if events.is_empty() { return 0.0; }
 
     let mut total = 0.0;
@@ -236,13 +245,14 @@ pub(super) fn measure_lowest_note_y(
 /// Lyric lines for one part (one singer block) within one system.
 ///
 /// Each voice in the part gets its own block of lines, stacked in (staff, voice) order.
-/// A voice's verses use lines `first_line .. first_line + max_verse`. A syllable that an
+/// Only verse numbers that actually appear in this system are assigned lines (dense indexing),
+/// so a system with only verse 2 or verses 1 & 3 never leaves blank lines. A syllable that an
 /// earlier voice already prints at the same beat with the same verse and text is skipped,
 /// so shared words are printed once, as in printed hymnals.
 #[derive(Clone, Debug, Default)]
 pub(super) struct PartLyricPlan {
-    /// (staff, voice) -> index of that voice's first lyric line within the block.
-    pub(super) lane_first_line: std::collections::HashMap<(i32, i32), usize>,
+    /// ((staff, voice), verse_number) -> dense 0-based line index within the block.
+    pub(super) lane_verse_line: std::collections::HashMap<((i32, i32), i32), usize>,
     /// Lyrics not printed because an earlier voice already prints them: (measure_idx, note_idx, lyric_idx).
     pub(super) skipped: std::collections::HashSet<(usize, usize, usize)>,
     /// Total lyric lines the block needs. Zero means the part has no lyrics in this system.
@@ -311,7 +321,7 @@ pub(super) fn plan_part_lyrics(
     // Walk voices in (staff, voice) order; the first voice to print a syllable owns it.
     let mut owner: HashMap<(usize, i64, i32, String), (i32, i32)> = HashMap::new();
     let mut skipped: HashSet<(usize, usize, usize)> = HashSet::new();
-    let mut lane_max: HashMap<(i32, i32), i32> = HashMap::new();
+    let mut lane_verses: HashMap<(i32, i32), std::collections::BTreeSet<i32>> = HashMap::new();
     for lane in &lanes {
         for e in entries.iter().filter(|e| e.lane == *lane) {
             let owned_by_other = matches!(owner.get(&e.key), Some(o) if o != lane);
@@ -319,24 +329,24 @@ pub(super) fn plan_part_lyrics(
                 skipped.insert((e.mi, e.ni, e.li));
             } else {
                 owner.entry(e.key.clone()).or_insert(*lane);
-                let m = lane_max.entry(*lane).or_insert(0);
-                *m = (*m).max(e.number);
+                lane_verses.entry(*lane).or_default().insert(e.number);
             }
         }
     }
 
-    let mut lane_first_line: HashMap<(i32, i32), usize> = HashMap::new();
+    let mut lane_verse_line: HashMap<((i32, i32), i32), usize> = HashMap::new();
     let mut next_line = 0usize;
     for lane in &lanes {
-        let m = lane_max.get(lane).copied().unwrap_or(0);
-        if m > 0 {
-            lane_first_line.insert(*lane, next_line);
-            next_line += m as usize;
+        if let Some(verses) = lane_verses.get(lane) {
+            for &verse_num in verses {
+                lane_verse_line.insert((*lane, verse_num), next_line);
+                next_line += 1;
+            }
         }
     }
 
     PartLyricPlan {
-        lane_first_line,
+        lane_verse_line,
         skipped,
         total_lines: next_line,
         line_height: if any_cjk { LYRICS_LINE_HEIGHT_CJK } else { LYRICS_LINE_HEIGHT },
@@ -379,14 +389,15 @@ pub(super) fn render_lyrics(
         };
 
         for (li, lyric) in note.lyrics.iter().enumerate() {
-            // Verse offset: within the voice's block when planned, otherwise by verse number alone.
+            // Verse offset: dense line index from the part's lyric plan (no blank lines for
+            // missing verse numbers), or by verse number alone when unplanned.
             let verse_offset = if let Some((p, mi)) = plan {
                 if p.skipped.contains(&(mi, i, li)) { continue; }
-                let first = p.lane_first_line
-                    .get(&(note.staff.unwrap_or(1), note.voice.unwrap_or(1)))
+                let line = p.lane_verse_line
+                    .get(&((note.staff.unwrap_or(1), note.voice.unwrap_or(1)), lyric.number.max(1)))
                     .copied()
                     .unwrap_or(0);
-                (first + (lyric.number.max(1) - 1) as usize) as f64 * line_height
+                line as f64 * line_height
             } else {
                 (lyric.number.max(1) - 1) as f64 * line_height
             };

@@ -236,7 +236,7 @@ pub(super) fn compute_layout_with_staff_filter(
             }
             if has_time_change[mi] { w += TIME_SIG_SPACE; }
 
-            let lyrics_w = lyrics_min_measure_width(&score.parts, mi, &lyrics_divs, w);
+            let lyrics_w = lyrics_min_measure_width(&score.parts, parts_with_staves, mi, &lyrics_divs, w);
             if lyrics_w > w {
                 w = lyrics_w;
             }
@@ -251,7 +251,7 @@ pub(super) fn compute_layout_with_staff_filter(
         .enumerate()
         .map(|(mi, &beats)| {
             let mut w = (beats * PER_BEAT_MIN_WIDTH).max(JIANPU_MIN_MEASURE_WIDTH);
-            let lyrics_w = lyrics_min_measure_width(&score.parts, mi, &lyrics_divs, w);
+            let lyrics_w = lyrics_min_measure_width(&score.parts, parts_with_staves, mi, &lyrics_divs, w);
             if lyrics_w > w {
                 w = lyrics_w;
             }
@@ -313,7 +313,7 @@ pub(super) fn compute_layout_with_staff_filter(
                     }
                 }
                 let content_w = left_base + right_base + (n_slots as f64 * JIANPU_ESTIMATE_PER_SLOT) + max_suffix_w;
-                let with_lyrics = lyrics_min_measure_width(&score.parts, mi, &lyrics_divs, content_w);
+                let with_lyrics = lyrics_min_measure_width(&score.parts, parts_with_staves, mi, &lyrics_divs, content_w);
                 content_w.max(with_lyrics).max(measure_min_widths_jianpu[mi])
             })
             .collect()
@@ -505,7 +505,7 @@ pub(super) fn compute_layout_with_staff_filter(
                 }
             }
 
-            let lyric_evts = collect_lyric_events(&score.parts, mi, &divisions_per_part);
+            let lyric_evts = collect_lyric_events(&score.parts, parts_with_staves, mi, &divisions_per_part);
             let nominal_quarters = running_times[mi]
                 .as_ref()
                 .map(|ts| {

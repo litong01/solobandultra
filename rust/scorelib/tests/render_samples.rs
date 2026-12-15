@@ -365,3 +365,52 @@ fn render_satb_never_drops_notes_or_lyrics_in_staff_or_jianpu() {
         }
     }
 }
+
+/// Sparse verse numbers (e.g. only verses 2 and 4 in a system) must not leave blank lines
+/// and must render every syllable in both staff and jianpu modes; grace notes at the same beat
+/// as a main note must also render without being dropped.
+#[test]
+fn render_sparse_verses_and_grace_notes_in_staff_and_jianpu() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+      <note><grace slash="yes"/><pitch><step>D</step><octave>5</octave></pitch><voice>1</voice><type>eighth</type></note>
+      <note>
+        <pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type>
+        <lyric number="2"><syllabic>single</syllabic><text>Two</text></lyric>
+        <lyric number="4"><syllabic>single</syllabic><text>Four</text></lyric>
+      </note>
+    </measure>
+  </part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+
+    for use_jianpu in [false, true] {
+        let mode = if use_jianpu { "jianpu" } else { "staff" };
+        let svg = scorelib::render_score_to_svg(&score, Some(700.0), None, use_jianpu, 0);
+        assert_eq!(svg.matches(">Two<").count(), 1, "{mode}: verse 2 missing");
+        assert_eq!(svg.matches(">Four<").count(), 1, "{mode}: verse 4 missing");
+
+        // Verses 2 and 4 should sit on adjacent lyric lines (16px apart), not 32px apart.
+        let y_of = |needle: &str| -> f64 {
+            let start = svg.find(needle).expect("text present");
+            let tail = &svg[..start];
+            let y_at = tail.rfind(" y=\"").expect("y attr") + 4;
+            let rest = &tail[y_at..];
+            rest[..rest.find('"').unwrap()].parse().unwrap()
+        };
+        let dy = (y_of(">Four<") - y_of(">Two<")).abs();
+        assert!(
+            (dy - 16.0).abs() < 0.5,
+            "{mode}: sparse verses 2 & 4 should be adjacent (16px), got {dy}"
+        );
+        if use_jianpu {
+            // Both grace note (D=2) and main note (C=1) must be present.
+            assert!(svg.contains(">2<"), "jianpu: grace note D (2) missing");
+            assert!(svg.contains(">1<"), "jianpu: main note C (1) missing");
+        }
+    }
+}

@@ -498,7 +498,7 @@ pub(super) fn jianpu_note_y_positions_for_ties(
         }
         let nx = note_positions[i];
         let group_indices: Vec<usize> = (0..measure.notes.len())
-            .filter(|&k| measure.notes[k].staff.unwrap_or(1) == staff_filter)
+            .filter(|&k| measure.notes[k].staff.unwrap_or(1) == staff_filter && !measure.notes[k].grace)
             .filter(|&k| k < note_positions.len() && (note_positions[k] - nx).abs() <= X_EPS)
             .collect();
         if group_indices.iter().min().copied() != Some(i) {
