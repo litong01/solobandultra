@@ -136,35 +136,6 @@ impl SvgBuilder {
         ));
     }
 
-    /// One &lt;text&gt; per Jianpu note/rest. Uses text-anchor="start" and x = center_x - width/2 + x_offset
-    /// so the visual center aligns with lyrics (x_offset from jianpu module shifts note right if needed).
-    pub(super) fn jianpu_note_text_centered(
-        &mut self,
-        center_x: f64,
-        y: f64,
-        content: &str,
-        width_estimate: f64,
-        x_offset: f64,
-        font_family: &str,
-        font_size: f64,
-        fill: &str,
-    ) {
-        let x_start = center_x - width_estimate / 2.0 + x_offset;
-        let escaped = content
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-        let esc_family = font_family
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;");
-        self.elements.push(format!(
-            r#"<text x="{:.1}" y="{:.1}" font-family="'{}'" font-size="{:.0}" fill="{}" text-anchor="start" dominant-baseline="middle" style="font-feature-settings: 'liga' 1, 'calt' 1">{}</text>"#,
-            x_start, y, esc_family, font_size, fill, escaped
-        ));
-    }
-
     pub(super) fn path(&mut self, d: &str, fill: &str, stroke: &str, stroke_width: f64) {
         self.elements.push(format!(
             r#"<path d="{}" fill="{}" stroke="{}" stroke-width="{:.1}" stroke-linecap="round"/>"#,

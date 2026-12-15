@@ -274,7 +274,7 @@ pub(super) fn render_lyrics(
             let family = font_for_text(&lyric.text);
             let font_size = if has_cjk(&lyric.text) { LYRICS_FONT_SIZE_CJK } else { LYRICS_FONT_SIZE };
 
-            if note_y_positions.is_some() {
+            if note_y_positions.is_some() || has_cjk(&lyric.text) {
                 svg.styled_text(
                     center_x, lyric_y,
                     &display_text,

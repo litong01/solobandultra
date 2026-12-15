@@ -753,13 +753,26 @@ pub fn render_score_to_svg(
                             ml.right_inset,
                             false,
                         );
+                        let staff_slurs = system_open_slurs
+                            .entry((pidx, staff_num))
+                            .or_insert_with(std::collections::HashMap::new);
                         let staff_ties = system_open_ties
                             .entry((pidx, staff_num))
                             .or_insert_with(std::collections::HashMap::new);
                         if let Some(ys) = jianpu_note_ys.as_deref() {
+                            slurs::collect_and_render_slurs_for_measure_jianpu(
+                                &mut svg,
+                                measure,
+                                staff_y,
+                                Some(staff_num as i32),
+                                &note_xs,
+                                ys,
+                                staff_slurs,
+                            );
                             ties::collect_and_render_ties_for_measure_jianpu(
                                 &mut svg,
                                 measure,
+                                staff_y,
                                 Some(staff_num as i32),
                                 &note_xs,
                                 ys,
@@ -816,27 +829,18 @@ pub fn render_score_to_svg(
                     // Barlines (per-staff): repeat signs and bar lines on each staff
                     render_barlines(&mut svg, measure, mx, mw, staff_y);
 
-                    // Lyrics: x = note position. For jianpu, use chord-aware Y (same as ties) and shift x by quarter note width.
+                    // Lyrics: x = note position. For jianpu, numerals are centered at note_xs[i]
+                    // and note_ys provides the chord-aware Y baseline.
                     let note_ys = if use_jianpu {
                         jianpu_note_ys.as_deref()
                     } else {
                         None
                     };
-                    if use_jianpu {
-                        let quarter_w = jianpu::jianpu_note_head_width(jianpu::JIANPU_FONT_SIZE) / 4.0;
-                        let lyrics_note_xs: Vec<f64> = note_xs.iter().map(|&x| x - quarter_w).collect();
-                        render_lyrics(
-                            &mut svg, measure, &lyrics_note_xs,
-                            lyrics_base_y, staff_filter,
-                            note_ys.as_deref(),
-                        );
-                    } else {
-                        render_lyrics(
-                            &mut svg, measure, &note_xs,
-                            lyrics_base_y, staff_filter,
-                            note_ys.as_deref(),
-                        );
-                    }
+                    render_lyrics(
+                        &mut svg, measure, &note_xs,
+                        lyrics_base_y, staff_filter,
+                        note_ys.as_deref(),
+                    );
                 }
 
                 // Apply deferred octave-shift "stop" AFTER notes are rendered.

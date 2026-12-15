@@ -6,6 +6,8 @@ use super::beat_map::{pitch_to_staff_y, note_x_positions_from_beat_map};
 
 const SLUR_COLOR: &str = "#1a1a1a";
 const SLUR_NOTEHEAD_Y_OFFSET: f64 = 3.0;
+/// Extra upward offset for jianpu slurs so endpoints sit above the 22px digit (and octave dot).
+const JIANPU_SLUR_Y_OFFSET: f64 = 15.5;
 const SLUR_ENDPOINT_THICKNESS: f64 = 0.5;
 const SLUR_MID_THICKNESS: f64 = 1.5;
 const SLUR_HEIGHT_FACTOR: f64 = 0.15;
@@ -141,6 +143,64 @@ fn render_slur(
     );
 
     svg.path(&path, SLUR_COLOR, "none", 0.0);
+}
+
+/// Collect and render slurs for jianpu: uses precomputed note x and y positions
+/// and draws slurs above the numerals (voice 1 only, matching jianpu melody rendering).
+pub(super) fn collect_and_render_slurs_for_measure_jianpu(
+    svg: &mut SvgBuilder,
+    measure: &Measure,
+    staff_y: f64,
+    staff_filter: Option<i32>,
+    note_positions: &[f64],
+    note_y_positions: &[f64],
+    open_slurs: &mut std::collections::HashMap<i32, SlurStart>,
+) {
+    if measure.notes.is_empty()
+        || note_positions.len() != measure.notes.len()
+        || note_y_positions.len() != measure.notes.len()
+    {
+        return;
+    }
+
+    let primary_voice = super::jianpu::primary_voice_for_staff(measure, staff_filter.unwrap_or(1));
+
+    for (i, note) in measure.notes.iter().enumerate() {
+        if let Some(sf) = staff_filter {
+            if note.staff.unwrap_or(1) != sf { continue; }
+        }
+        if note.voice.unwrap_or(1) != primary_voice { continue; }
+        if note.slurs.is_empty() || note.rest { continue; }
+
+        let nx = note_positions[i];
+        let note_y = note_y_positions[i] - JIANPU_SLUR_Y_OFFSET;
+
+        let mut sorted_events: Vec<&crate::model::SlurEvent> = note.slurs.iter().collect();
+        sorted_events.sort_by(|a, b| {
+            let order = |t: &str| if t == "stop" { 0 } else { 1 };
+            order(&a.slur_type).cmp(&order(&b.slur_type))
+        });
+
+        for ev in &sorted_events {
+            match ev.slur_type.as_str() {
+                "start" => {
+                    open_slurs.insert(ev.number, SlurStart {
+                        x: nx,
+                        y: note_y,
+                        stem_up: false,
+                        placement: Some("above".to_string()),
+                        staff_y,
+                    });
+                }
+                "stop" => {
+                    if let Some(start) = open_slurs.remove(&ev.number) {
+                        render_slur(svg, &start, nx, note_y);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Draw continuation slurs for any still-open slurs at the end of a system.

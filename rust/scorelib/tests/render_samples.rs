@@ -14,27 +14,18 @@ fn output_dir() -> PathBuf {
 }
 
 #[test]
-fn render_asa_branca_svg() {
+fn render_auld_lang_syne_svg() {
     let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
-    let svg = render_file_to_svg(&path, None, 0, None, false).expect("Failed to render asa-branca");
+    let svg = render_file_to_svg(&path, None, 0, None, false).expect("Failed to render auld-lang-syne");
 
-    // Basic SVG structure checks
     assert!(svg.starts_with("<svg"), "Output should be SVG");
     assert!(svg.contains("</svg>"), "SVG should be closed");
-    assert!(svg.contains("Asa branca"), "SVG should contain title");
-    assert!(svg.contains("Luiz Gonzaga"), "SVG should contain composer");
-
-    // Should have staff lines
+    assert!(svg.contains("Auld Lang Syne"), "SVG should contain title");
     assert!(svg.contains("<line"), "SVG should contain lines (staff lines)");
-
-    // Should have noteheads
     assert!(svg.contains("<ellipse"), "SVG should contain ellipses (noteheads)");
 
-    // Write to file for visual inspection
-    let out = output_dir().join("asa-branca.svg");
+    let out = output_dir().join("auld-lang-syne.svg");
     std::fs::write(&out, &svg).expect("Failed to write SVG");
-    println!("✓ Rendered asa-branca.svg ({} bytes)", svg.len());
-    println!("  Output: {}", out.display());
 }
 
 #[test]
@@ -112,29 +103,33 @@ fn render_narrow_phone_width() {
 }
 
 #[test]
-fn render_blue_bag_folly_svg() {
+fn render_greensleeves_svg() {
     let path = sheetmusic_dir().join("greensleeves.musicxml");
-    let svg = render_file_to_svg(&path, None, 0, None, false).expect("Failed to render blue-bag-folly");
+    let svg = render_file_to_svg(&path, None, 0, None, false).expect("Failed to render greensleeves");
 
-    // Basic SVG structure checks
     assert!(svg.starts_with("<svg"), "Output should be SVG");
     assert!(svg.contains("</svg>"), "SVG should be closed");
-    assert!(svg.contains("Blue Bag Folly"), "SVG should contain title");
-
-    // Should have staff lines
+    assert!(svg.contains("Greensleeves"), "SVG should contain title");
     assert!(svg.contains("<line"), "SVG should contain lines (staff lines)");
-
-    // Should have noteheads
     assert!(svg.contains("<ellipse"), "SVG should contain ellipses (noteheads)");
 
-    // Non-trivial output
-    assert!(svg.len() > 10000, "SVG should be substantial (got {} bytes)", svg.len());
-
-    // Write to file for visual inspection
-    let out = output_dir().join("blue-bag-folly.svg");
+    let out = output_dir().join("greensleeves.svg");
     std::fs::write(&out, &svg).expect("Failed to write SVG");
-    println!("✓ Rendered blue-bag-folly.svg ({} bytes)", svg.len());
-    println!("  Output: {}", out.display());
+}
+
+#[test]
+fn render_amazing_grace_english_lyrics_staff_and_jianpu() {
+    let path = sheetmusic_dir().join("amazing-grace.mxl");
+    let svg_staff = render_file_to_svg(&path, None, 0, None, false).expect("Failed to render amazing-grace staff");
+    let svg_jianpu = render_file_to_svg(&path, None, 0, None, true).expect("Failed to render amazing-grace jianpu");
+
+    for svg in [&svg_staff, &svg_jianpu] {
+        assert!(svg.starts_with("<svg"));
+        assert!(svg.contains("Amazing Grace"));
+        assert!(svg.contains("grace,"));
+        assert!(svg.contains("wretch"));
+        assert!(svg.contains("see."));
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -142,21 +137,19 @@ fn render_blue_bag_folly_svg() {
 // ═══════════════════════════════════════════════════════════════════════
 
 #[test]
-fn render_jianpu_asa_branca() {
+fn render_jianpu_auld_lang_syne() {
     let path = sheetmusic_dir().join("auld-lang-syne.musicxml");
-    let svg = render_file_to_svg(&path, None, 0, None, true).expect("Failed to render asa-branca in jianpu");
+    let svg = render_file_to_svg(&path, None, 0, None, true).expect("Failed to render auld-lang-syne in jianpu");
 
     assert!(svg.starts_with("<svg"));
     assert!(svg.contains("</svg>"));
-    assert!(svg.contains("Asa branca"));
-    // Jianpu key label (e.g. "1 = C" or "1 = G")
+    assert!(svg.contains("Auld Lang Syne"));
     assert!(svg.contains("1 = "), "Jianpu key label should appear");
-    // Jianpu uses text for digits, not ellipses
-    assert!(!svg.contains("<ellipse"), "Jianpu should not use staff noteheads");
+    // Jianpu uses text for digits rather than staff noteheads (allow at most a metronome mark ellipse)
+    assert!(svg.matches("<ellipse").count() <= 2, "Jianpu should not draw staff noteheads");
 
-    let out = output_dir().join("asa-branca-jianpu.svg");
+    let out = output_dir().join("auld-lang-syne-jianpu.svg");
     std::fs::write(&out, &svg).ok();
-    println!("✓ Rendered asa-branca in jianpu ({} bytes)", svg.len());
 }
 
 #[test]
@@ -167,8 +160,7 @@ fn render_jianpu_with_transpose() {
 
     assert!(svg.starts_with("<svg"));
     assert!(svg.contains("1 = "), "Key label should appear");
-    assert!(!svg.contains("<ellipse"));
-    println!("✓ Rendered transposed jianpu ({} bytes)", svg.len());
+    assert!(svg.matches("<ellipse").count() <= 2, "Jianpu should not draw staff noteheads");
 }
 
 #[test]

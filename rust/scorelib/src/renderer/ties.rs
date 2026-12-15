@@ -10,6 +10,9 @@ use super::beat_map::{pitch_to_staff_y, note_x_positions_from_beat_map};
 
 const TIE_COLOR: &str = "#1a1a1a";
 const TIE_NOTEHEAD_Y_OFFSET: f64 = 3.0;
+/// Extra upward offset for jianpu ties so endpoints sit above the 22px digit (and octave dot)
+/// rather than starting inside the middle of the numeral.
+const JIANPU_TIE_Y_OFFSET: f64 = 15.5;
 const TIE_ENDPOINT_THICKNESS: f64 = 0.5;
 const TIE_MID_THICKNESS: f64 = 1.5;
 const TIE_HEIGHT_FACTOR: f64 = 0.18;
@@ -139,6 +142,7 @@ fn render_tie(
 pub(super) fn collect_and_render_ties_for_measure_jianpu(
     svg: &mut SvgBuilder,
     measure: &Measure,
+    staff_y: f64,
     staff_filter: Option<i32>,
     note_positions: &[f64],
     note_y_positions: &[f64],
@@ -161,7 +165,7 @@ pub(super) fn collect_and_render_ties_for_measure_jianpu(
         };
 
         let nx = note_positions[i];
-        let note_y = note_y_positions[i];
+        let note_y = note_y_positions[i] - JIANPU_TIE_Y_OFFSET;
         let key = pitch_key(pitch);
 
         if note.tie_stop {
@@ -175,7 +179,7 @@ pub(super) fn collect_and_render_ties_for_measure_jianpu(
                 x: nx,
                 y: note_y,
                 stem_up: false, // jianpu: draw tie above
-                staff_y: 0.0,
+                staff_y,
             });
         }
     }

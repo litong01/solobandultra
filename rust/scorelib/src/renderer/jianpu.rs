@@ -17,8 +17,31 @@ use super::constants::*;
 use super::svg_builder::SvgBuilder;
 use super::tuplet::find_tuplet_groups;
 
-/// Voice number for the top layer (melody) in multi-voice scores; matches MusicXML and note_timeline.
+/// Default fallback voice number for melody (top layer) in single-staff / voice-1 scores.
 const TOP_VOICE: i32 = 1;
+
+/// Determine the primary (melody/top-layer) voice for a given staff in a measure.
+/// MusicXML commonly assigns voices 1–4 to staff 1, 5–8 to staff 2, etc.
+/// Prefer `(staff - 1) * 4 + 1` when present on this staff; otherwise fall back to the
+/// lowest voice number present on this staff (or `TOP_VOICE` if empty).
+pub(super) fn primary_voice_for_staff(measure: &crate::model::Measure, staff_filter: i32) -> i32 {
+    let preferred = (staff_filter.max(1) - 1) * 4 + 1;
+    let mut min_voice: Option<i32> = None;
+    for n in &measure.notes {
+        if n.staff.unwrap_or(1) != staff_filter {
+            continue;
+        }
+        let v = n.voice.unwrap_or(TOP_VOICE);
+        if v == preferred {
+            return preferred;
+        }
+        min_voice = Some(match min_voice {
+            Some(cur) => cur.min(v),
+            None => v,
+        });
+    }
+    min_voice.unwrap_or(TOP_VOICE)
+}
 
 /// Default font size for Jianpu digits. Exposed so the lyrics path can shift by half note width when needed.
 pub(super) const JIANPU_FONT_SIZE: f64 = 22.0;
@@ -29,6 +52,7 @@ const JIANPU_GRACE_MAIN_GAP: f64 = 1.0;
 
 /// One fixed width for every note head (0–7), excluding duration suffix (e.g. "." or " -").
 /// In jianpu, all note heads are designed to occupy the same visual width; we use the font size.
+#[cfg(test)]
 pub(super) fn jianpu_note_head_width(font_size: f64) -> f64 {
     font_size
 }
@@ -254,43 +278,154 @@ pub(super) fn jianpu_duration_suffix_width(duration_quarters: f64, dot: bool) ->
     w
 }
 
-/// Build the single Jianpu ASCII font string for one note/rest (e.g. "5'", "3/", "#4//", "0", "1 -").
-/// Order: accidental → digit → octave marks → duration slashes → suffix dot → suffix dashes.
-fn note_to_jianpu_ascii(
+/// Draw a compact SVG sharp sign centered around (cx, cy), scaled by `s` (1.0 at JIANPU_FONT_SIZE = 22).
+fn draw_jianpu_sharp(svg: &mut SvgBuilder, cx: f64, cy: f64, s: f64) {
+    let sw = (0.9 * s).max(0.5);
+    let dx = 1.2 * s;
+    let dy = 3.5 * s;
+    let hx = 2.4 * s;
+    let hy = 1.1 * s;
+    let tilt = 0.5 * s;
+    svg.line(cx - dx, cy - dy, cx - dx, cy + dy, NOTE_COLOR, sw);
+    svg.line(cx + dx, cy - dy, cx + dx, cy + dy, NOTE_COLOR, sw);
+    svg.line(cx - hx, cy - hy + tilt, cx + hx, cy - hy - tilt, NOTE_COLOR, sw);
+    svg.line(cx - hx, cy + hy + tilt, cx + hx, cy + hy - tilt, NOTE_COLOR, sw);
+}
+
+/// Draw a compact SVG flat sign centered around (cx, cy), scaled by `s` (1.0 at JIANPU_FONT_SIZE = 22).
+fn draw_jianpu_flat(svg: &mut SvgBuilder, cx: f64, cy: f64, s: f64) {
+    // Flat is drawn ~30% larger than the sharp so its bowl stays legible at phone sizes.
+    let s = s * 1.3;
+    let sw = (1.15 * s).max(0.7);
+    let stem_x = cx - 1.6 * s;
+    let top_y = cy - 6.2 * s;
+    let bot_y = cy + 3.4 * s;
+    svg.line(stem_x, top_y, stem_x, bot_y, NOTE_COLOR, sw);
+    let d = format!(
+        "M{:.1},{:.1} C{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
+        stem_x,
+        cy + 0.1 * s,
+        stem_x + 4.4 * s,
+        cy - 2.2 * s,
+        stem_x + 5.0 * s,
+        cy + 1.8 * s,
+        stem_x,
+        bot_y
+    );
+    svg.path(&d, "none", NOTE_COLOR, sw);
+}
+
+/// Draw accidental symbol(s) (`^`, `_`, `^^`, `__`) to the upper-left of a jianpu digit.
+fn draw_jianpu_accidental(
+    svg: &mut SvgBuilder,
+    nx: f64,
+    y: f64,
+    font_size: f64,
+    accidental: Option<&str>,
+) {
+    let Some(acc) = accidental else { return };
+    let s = font_size / JIANPU_FONT_SIZE;
+    let cy = y - font_size * 0.30;
+    match acc {
+        "^" => draw_jianpu_sharp(svg, nx - font_size * 0.38, cy, s),
+        "_" => draw_jianpu_flat(svg, nx - font_size * 0.50, cy, s),
+        "^^" => {
+            draw_jianpu_sharp(svg, nx - font_size * 0.38, cy, s * 0.85);
+            draw_jianpu_sharp(svg, nx - font_size * 0.62, cy, s * 0.85);
+        }
+        "__" => {
+            draw_jianpu_flat(svg, nx - font_size * 0.50, cy, s * 0.85);
+            draw_jianpu_flat(svg, nx - font_size * 0.84, cy, s * 0.85);
+        }
+        _ => {}
+    }
+}
+
+/// Draw one Jianpu note/rest (digit in serif font, accidental, octave dots, and optional duration dot).
+/// Underlines are drawn separately as continuous spans across consecutive notes.
+#[allow(clippy::too_many_arguments)]
+fn draw_jianpu_note(
+    svg: &mut SvgBuilder,
+    nx: f64,
+    y: f64,
+    font_size: f64,
     digit: u8,
     octave_dots: i32,
     accidental: Option<&str>,
     underlines: u8,
     suffix_dot: bool,
-    suffix_dashes: u8,
-) -> String {
-    let mut s = String::new();
-    if let Some(acc) = accidental {
-        s.push_str(acc);
+) {
+    let s = font_size / JIANPU_FONT_SIZE;
+    draw_jianpu_accidental(svg, nx, y, font_size, accidental);
+
+    let digit_str = if digit == 0 {
+        "0".to_string()
+    } else {
+        ((b'0' + digit) as char).to_string()
+    };
+    svg.text(
+        nx,
+        y,
+        &digit_str,
+        font_size,
+        "normal",
+        NOTE_COLOR,
+        "middle",
+        Some("middle"),
+    );
+
+    let dot_r = (1.7 * s).max(0.9);
+    let dot_step = 4.4 * s;
+    for k in 0..octave_dots.max(0) {
+        let cy = y - font_size * 0.64 - dot_step * (k as f64);
+        svg.circle(nx, cy, dot_r, NOTE_COLOR);
     }
-    s.push(if digit == 0 { '0' } else { (b'0' + digit) as char });
-    for _ in 0..octave_dots {
-        s.push('\'');
+
+    let underline_base_y = y + font_size * 0.48;
+    let underline_step = 3.5 * s;
+    let lower_start = underline_base_y + underline_step * (underlines as f64) + 3.0 * s;
+    for k in 0..(-octave_dots).max(0) {
+        let cy = lower_start + dot_step * (k as f64);
+        svg.circle(nx, cy, dot_r, NOTE_COLOR);
     }
-    for _ in 0..(-octave_dots).max(0) {
-        s.push(',');
-    }
-    match underlines {
-        1 => s.push('/'),
-        2 => s.push_str("//"),
-        3 => s.push_str("///"),
-        _ => {}
-    }
+
     if suffix_dot {
-        s.push('.');
+        svg.circle(nx + font_size * 0.44, y + font_size * 0.16, dot_r, NOTE_COLOR);
     }
-    match suffix_dashes {
-        1 => s.push_str(" -"),
-        2 => s.push_str(" - -"),
-        3 => s.push_str(" - - -"),
-        _ => {}
+}
+
+/// Draw one Jianpu duration dash centered at `dash_x`.
+fn draw_jianpu_dash(svg: &mut SvgBuilder, dash_x: f64, y: f64, font_size: f64) {
+    let s = font_size / JIANPU_FONT_SIZE;
+    let half = 5.0 * s;
+    svg.line(dash_x - half, y, dash_x + half, y, NOTE_COLOR, (1.8 * s).max(1.0));
+}
+
+/// Draw continuous underline spans (1 = eighth, 2 = sixteenth, 3 = 32nd) across consecutive notes.
+fn draw_jianpu_underlines(svg: &mut SvgBuilder, items: &[(f64, u8)], y: f64, font_size: f64) {
+    let s = font_size / JIANPU_FONT_SIZE;
+    let pad = 6.5 * s;
+    let base_y = y + font_size * 0.48;
+    let step = 3.5 * s;
+    let sw = (1.5 * s).max(0.8);
+
+    for level in 1u8..=3u8 {
+        let mut run_start: Option<usize> = None;
+        for i in 0..=items.len() {
+            let on = i < items.len() && items[i].1 >= level;
+            if on && run_start.is_none() {
+                run_start = Some(i);
+            } else if !on {
+                if let Some(start) = run_start {
+                    let x1 = items[start].0 - pad;
+                    let x2 = items[i - 1].0 + pad;
+                    let ly = base_y + step * ((level - 1) as f64);
+                    svg.line(x1, ly, x2, ly, NOTE_COLOR, sw);
+                    run_start = None;
+                }
+            }
+        }
     }
-    s
 }
 
 /// Key label text e.g. "1 = C", "1 = Am". Same as sample key_label_text.
@@ -389,13 +524,15 @@ pub(super) fn render_jianpu_measure(
 
     let left_x = measure_x + left_inset;
     let usable_width = (measure_width - left_inset - right_inset).max(0.0);
-    // Top layer only: count slots from voice-1 principals so layout matches what we draw.
+    let primary_voice = primary_voice_for_staff(measure, staff_filter);
+
+    // Top layer only: count slots from primary-voice principals so layout matches what we draw.
     let total_slots: f64 = measure
         .notes
         .iter()
         .filter(|n| {
             n.staff.unwrap_or(1) == staff_filter
-                && n.voice.unwrap_or(TOP_VOICE) == TOP_VOICE
+                && n.voice.unwrap_or(TOP_VOICE) == primary_voice
                 && !n.grace
                 && !n.chord
         })
@@ -408,9 +545,6 @@ pub(super) fn render_jianpu_measure(
             left_x + (slot_index / total_slots) * usable_width
         }
     };
-
-    /// Width of one " -" dash for centering it in a slot (matches jianpu_duration_suffix_width for 1 dash).
-    const DASH_WIDTH: f64 = 10.0;
 
     let tuplet_groups = find_tuplet_groups(measure, Some(staff_filter));
 
@@ -432,9 +566,10 @@ pub(super) fn render_jianpu_measure(
         );
     }
 
-    // Render one <text> per note/rest (same pattern as lyrics: same index i, same note_positions[i]).
+    // Render each voice-1 note/rest as SVG marks + serif digit; collect underline spans for beaming.
     const X_EPS: f64 = 0.5;
     let mut current_slot_index: f64 = 0.0;
+    let mut underline_items: Vec<(f64, u8)> = Vec::new();
     let mut i = 0;
     while i < measure.notes.len() {
         let note = &measure.notes[i];
@@ -456,10 +591,10 @@ pub(super) fn render_jianpu_measure(
 
         let group_end = group_indices.iter().max().copied().unwrap_or(i) + 1;
 
-        // Top layer only: consider only voice-1 notes at this position.
+        // Top layer only: consider only primary-voice notes at this position.
         let group_voice1: Vec<usize> = group_indices
             .iter()
-            .filter(|&k| measure.notes[*k].voice.unwrap_or(TOP_VOICE) == TOP_VOICE)
+            .filter(|&k| measure.notes[*k].voice.unwrap_or(TOP_VOICE) == primary_voice)
             .copied()
             .collect();
 
@@ -468,30 +603,24 @@ pub(super) fn render_jianpu_measure(
             continue;
         }
 
-        // Only process when we're at the first voice-1 note at this position (voice-1 principal).
-        // Advance by one when not, so we go through every note and don't skip past voice-1.
+        // Only process when we're at the first primary-voice note at this position.
+        // Advance by one when not, so we go through every note and don't skip past it.
         let voice1_principal = group_voice1.iter().min().copied();
         if voice1_principal != Some(i) {
-            i += 1;
+            i = i + 1;
             continue;
         }
 
-        let w = jianpu_note_head_width(JIANPU_FONT_SIZE);
         let group_len_voice1 = group_voice1.len();
-        if note.voice.unwrap_or(TOP_VOICE) == TOP_VOICE && note.rest && group_len_voice1 == 1 {
+        if note.voice.unwrap_or(TOP_VOICE) == primary_voice && note.rest && group_len_voice1 == 1 {
             let duration_quarters = note.duration as f64 / div;
             let (underlines, dot, dashes) = duration_to_jianpu(duration_quarters, note.dot);
             let slot_count = slot_count_for_duration(duration_quarters);
-            if dashes > 0 {
-                let digit_str = note_to_jianpu_ascii(0, 0, None, underlines, dot, 0);
-                svg.jianpu_note_text_centered(nx, jianpu_center_y, &digit_str, w, 0.0, "Jianpu", JIANPU_FONT_SIZE, NOTE_COLOR);
-                for k in 0..dashes {
-                    let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
-                    svg.jianpu_note_text_centered(dash_x, jianpu_center_y, " -", DASH_WIDTH, 0.0, "Jianpu", JIANPU_FONT_SIZE, NOTE_COLOR);
-                }
-            } else {
-                let ascii_str = note_to_jianpu_ascii(0, 0, None, underlines, dot, dashes);
-                svg.jianpu_note_text_centered(nx, jianpu_center_y, &ascii_str, w, 0.0, "Jianpu", JIANPU_FONT_SIZE, NOTE_COLOR);
+            draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, dot);
+            underline_items.push((nx, underlines));
+            for k in 0..dashes {
+                let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
+                draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
             }
             current_slot_index += slot_count;
             i = group_end;
@@ -500,17 +629,16 @@ pub(super) fn render_jianpu_measure(
 
         if note.grace {
             // Place grace above the main note (only voice-1 grace notes).
-            let grace_w = jianpu_note_head_width(JIANPU_GRACE_FONT_SIZE);
             let main_top = jianpu_center_y - JIANPU_FONT_SIZE / 2.0;
             let grace_y = main_top - JIANPU_GRACE_FONT_SIZE / 2.0 - JIANPU_GRACE_MAIN_GAP;
             for &k in group_voice1.iter() {
                 let grace_note = &measure.notes[k];
-                if grace_note.grace && grace_note.pitch.is_some() {
+                if grace_note.grace {
                     if let Some(ref pitch) = grace_note.pitch {
-                    let gx = note_positions[k];
-                    let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
-                    let ascii_str = note_to_jianpu_ascii(digit, octave_dots, accidental, 1, false, 0);
-                    svg.jianpu_note_text_centered(gx, grace_y, &ascii_str, grace_w, 0.0, "Jianpu", JIANPU_GRACE_FONT_SIZE, NOTE_COLOR);
+                        let gx = note_positions[k];
+                        let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
+                        draw_jianpu_note(svg, gx, grace_y, JIANPU_GRACE_FONT_SIZE, digit, octave_dots, accidental, 1, false);
+                        draw_jianpu_underlines(svg, &[(gx, 1)], grace_y, JIANPU_GRACE_FONT_SIZE);
                     }
                 }
             }
@@ -536,29 +664,19 @@ pub(super) fn render_jianpu_measure(
         let (underlines, suffix_dot, suffix_dashes) = duration_to_jianpu(duration_quarters, n.dot);
 
         if n.rest {
-            if suffix_dashes > 0 {
-                let digit_str = note_to_jianpu_ascii(0, 0, None, underlines, suffix_dot, 0);
-                svg.jianpu_note_text_centered(nx, jianpu_center_y, &digit_str, w, 0.0, "Jianpu", JIANPU_FONT_SIZE, NOTE_COLOR);
-                for k in 0..suffix_dashes {
-                    let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
-                    svg.jianpu_note_text_centered(dash_x, jianpu_center_y, " -", DASH_WIDTH, 0.0, "Jianpu", JIANPU_FONT_SIZE, NOTE_COLOR);
-                }
-            } else {
-                let ascii_str = note_to_jianpu_ascii(0, 0, None, underlines, suffix_dot, suffix_dashes);
-                svg.jianpu_note_text_centered(nx, jianpu_center_y, &ascii_str, w, 0.0, "Jianpu", JIANPU_FONT_SIZE, NOTE_COLOR);
+            draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, suffix_dot);
+            underline_items.push((nx, underlines));
+            for k in 0..suffix_dashes {
+                let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
+                draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
             }
         } else if let Some(ref pitch) = n.pitch {
             let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
-            if suffix_dashes > 0 {
-                let digit_str = note_to_jianpu_ascii(digit, octave_dots, accidental, underlines, suffix_dot, 0);
-                svg.jianpu_note_text_centered(nx, jianpu_center_y, &digit_str, w, 0.0, "Jianpu", JIANPU_FONT_SIZE, NOTE_COLOR);
-                for k in 0..suffix_dashes {
-                    let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
-                    svg.jianpu_note_text_centered(dash_x, jianpu_center_y, " -", DASH_WIDTH, 0.0, "Jianpu", JIANPU_FONT_SIZE, NOTE_COLOR);
-                }
-            } else {
-                let ascii_str = note_to_jianpu_ascii(digit, octave_dots, accidental, underlines, suffix_dot, suffix_dashes);
-                svg.jianpu_note_text_centered(nx, jianpu_center_y, &ascii_str, w, 0.0, "Jianpu", JIANPU_FONT_SIZE, NOTE_COLOR);
+            draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, digit, octave_dots, accidental, underlines, suffix_dot);
+            underline_items.push((nx, underlines));
+            for k in 0..suffix_dashes {
+                let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
+                draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
             }
         }
 
@@ -598,4 +716,6 @@ pub(super) fn render_jianpu_measure(
 
         i = group_end;
     }
+
+    draw_jianpu_underlines(svg, &underline_items, jianpu_center_y, JIANPU_FONT_SIZE);
 }

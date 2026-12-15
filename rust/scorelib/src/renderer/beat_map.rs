@@ -155,40 +155,57 @@ pub(super) fn compute_beat_x_map(
     let left_x = mx + left_pad;
     let total_q = total_quarters.max(0.001);
 
-    // Jianpu evenly_spread: place each note at x proportional to cumulative slot count (whole=4, half=2, quarter=1).
+    // Jianpu evenly_spread: place each note using cumulative slot counts (whole=4, half=2, quarter=1),
+    // while expanding any inter-note gap whose English or CJK lyric width exceeds the slot width.
     if evenly_spread {
-        let positions: Vec<f64> = if let Some(slots) = slot_counts {
-            if slots.len() != n {
-                // Fallback if lengths don't match
-                unique_beats
-                    .iter()
-                    .map(|&bt| left_x + (bt / total_q) * usable_width)
-                    .collect()
+        let event_at = |bt: f64| -> Option<&LyricEvent> {
+            lyric_events.iter().find(|ev| (ev.beat_time - bt).abs() < 0.001)
+        };
+
+        let slot_weights: Vec<f64> = if let Some(slots) = slot_counts {
+            let total_slots: f64 = slots.iter().sum();
+            if slots.len() == n && total_slots > 0.0 {
+                slots.iter().map(|&s| (s / total_slots) * usable_width).collect()
             } else {
-                let total_slots: f64 = slots.iter().sum();
-                if total_slots <= 0.0 {
-                    unique_beats
-                        .iter()
-                        .map(|&bt| left_x + (bt / total_q) * usable_width)
-                        .collect()
-                } else {
-                    let mut cum = 0.0_f64;
-                    slots
-                        .iter()
-                        .map(|&s| {
-                            let x = left_x + (cum / total_slots) * usable_width;
-                            cum += s;
-                            x
-                        })
-                        .collect()
-                }
+                (0..n)
+                    .map(|i| {
+                        let next_bt = if i + 1 < n { unique_beats[i + 1] } else { total_q };
+                        ((next_bt - unique_beats[i]).max(0.0) / total_q) * usable_width
+                    })
+                    .collect()
             }
         } else {
-            unique_beats
-                .iter()
-                .map(|&bt| left_x + (bt / total_q) * usable_width)
+            (0..n)
+                .map(|i| {
+                    let next_bt = if i + 1 < n { unique_beats[i + 1] } else { total_q };
+                    ((next_bt - unique_beats[i]).max(0.0) / total_q) * usable_width
+                })
                 .collect()
         };
+
+        let mut gaps: Vec<f64> = Vec::with_capacity(n);
+        for i in 1..n {
+            let lyrics_dist = match (event_at(unique_beats[i - 1]), event_at(unique_beats[i])) {
+                (Some(le), Some(re)) => lyric_pair_min_spacing(le, re),
+                (Some(le), None) => le.text_width / 2.0,
+                (None, Some(re)) => re.text_width / 2.0,
+                (None, None) => 0.0,
+            };
+            gaps.push(slot_weights[i - 1].max(lyrics_dist));
+        }
+        gaps.push(slot_weights[n - 1]);
+
+        let total_gaps: f64 = gaps.iter().sum();
+        let scale = if total_gaps > 0.0 { usable_width / total_gaps } else { 1.0 };
+
+        let mut positions = Vec::with_capacity(n);
+        let mut x = left_x;
+        positions.push(x);
+        for g in gaps.iter().take(n - 1) {
+            x += g * scale;
+            positions.push(x);
+        }
+
         return (0..n)
             .map(|i| (unique_beats[i], positions[i]))
             .collect();

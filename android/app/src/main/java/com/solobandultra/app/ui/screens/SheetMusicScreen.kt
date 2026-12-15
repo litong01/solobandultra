@@ -2335,12 +2335,6 @@ private fun buildHtml(svg: String, playbackMapJson: String?, cursorBarVisible: B
                 font-weight: normal;
                 font-style: normal;
             }
-            @font-face {
-                font-family: 'Jianpu';
-                src: url('fonts/JianpuASCII.ttf') format('truetype');
-                font-weight: normal;
-                font-style: normal;
-            }
             * { margin: 0; padding: 0; box-sizing: border-box; }
             body {
                 background: white;
@@ -2392,8 +2386,8 @@ private fun buildHtml(svg: String, playbackMapJson: String?, cursorBarVisible: B
                 return;
             }
             document.fonts.ready.then(function() {
-                var jianpu = document.fonts.check("1em 'Jianpu'");
-                log(jianpu ? '[Jianpu font] LOADED' : '[Jianpu font] NOT LOADED (check font file in assets/fonts)');
+                var edwin = document.fonts.check("1em 'Edwin'");
+                log(edwin ? '[Edwin font] LOADED' : '[Edwin font] NOT LOADED (check Edwin-*.otf in assets/fonts)');
                 var notoCjk = document.fonts.check("1em 'Noto Sans CJK'");
                 log(notoCjk ? '[Noto Sans CJK] LOADED' : '[Noto Sans CJK] NOT LOADED (check NotoSansCJK-Regular.ttc in bundle)');
             }).catch(function(e) { log('[Fonts] Error: ' + e); });
