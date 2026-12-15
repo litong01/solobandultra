@@ -274,33 +274,19 @@ pub(super) fn render_lyrics(
             let family = font_for_text(&lyric.text);
             let font_size = if has_cjk(&lyric.text) { LYRICS_FONT_SIZE_CJK } else { LYRICS_FONT_SIZE };
 
-            if note_y_positions.is_some() || has_cjk(&lyric.text) {
-                svg.styled_text(
-                    center_x, lyric_y,
-                    &display_text,
-                    font_size,
-                    "bold",
-                    LYRICS_COLOR,
-                    "middle",
-                    Some(family),
-                    None,
-                    Some("middle"),
-                );
-            } else {
-                let width_estimate = estimate_text_width(&display_text, font_size);
-                let x_start = center_x - width_estimate / 2.0;
-                svg.styled_text(
-                    x_start, lyric_y,
-                    &display_text,
-                    font_size,
-                    "bold",
-                    LYRICS_COLOR,
-                    "start",
-                    Some(family),
-                    None,
-                    Some("middle"),
-                );
-            }
+            // Every lyric (English, Chinese, staff or jianpu) is centered under its note.
+            // The browser measures the real glyph width, so no width estimate is needed here.
+            svg.styled_text(
+                center_x, lyric_y,
+                &display_text,
+                font_size,
+                "bold",
+                LYRICS_COLOR,
+                "middle",
+                Some(family),
+                None,
+                Some("middle"),
+            );
         }
     }
 }
