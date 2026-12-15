@@ -384,11 +384,12 @@ pub fn render_score_to_svg(
                     + STAFF_HEIGHT;
 
                 if use_jianpu {
-                    // Choral-style left system bracket `[` with angled hooks
-                    let bx = sys_prefix_x - 4.0;
-                    svg.line(bx, top_y, bx, bottom_y, BARLINE_COLOR, 2.2);
-                    svg.line(bx, top_y, bx + 6.0, top_y - 4.0, BARLINE_COLOR, 2.0);
-                    svg.line(bx, bottom_y, bx + 6.0, bottom_y + 4.0, BARLINE_COLOR, 2.0);
+                    // Choral-style left system bracket `[`: a heavy vertical stroke with
+                    // longer, angled hooks at the top and bottom, so the lines read as one timeline.
+                    let bx = sys_prefix_x - 6.0;
+                    svg.line(bx, top_y, bx, bottom_y, BARLINE_COLOR, 3.5);
+                    svg.line(bx, top_y, bx + 10.0, top_y - 5.0, BARLINE_COLOR, 2.8);
+                    svg.line(bx, bottom_y, bx + 10.0, bottom_y + 5.0, BARLINE_COLOR, 2.8);
                 } else {
                     svg.line(
                         sys_prefix_x, top_y, sys_prefix_x, bottom_y,
