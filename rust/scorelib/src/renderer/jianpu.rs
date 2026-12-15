@@ -501,12 +501,11 @@ pub(super) fn jianpu_note_y_positions_for_ties(
             .filter(|&k| measure.notes[k].staff.unwrap_or(1) == staff_filter)
             .filter(|&k| k < note_positions.len() && (note_positions[k] - nx).abs() <= X_EPS)
             .collect();
-        let group_end = group_indices.iter().max().copied().unwrap_or(i) + 1;
         if group_indices.iter().min().copied() != Some(i) {
-            i = group_end;
+            i += 1;
             continue;
         }
-        // Stack chord notes vertically (highest MIDI pitch on top, lowest on bottom).
+        // Stack simultaneous notes vertically (highest MIDI pitch on top, lowest on bottom).
         let mut pitched: Vec<(usize, i32)> = group_indices
             .iter()
             .filter_map(|&k| measure.notes[k].pitch.as_ref().map(|p| (k, p.to_midi())))
@@ -523,7 +522,7 @@ pub(super) fn jianpu_note_y_positions_for_ties(
                 ys[k] = center_y + (idx as f64 - (count - 1) as f64 / 2.0) * step;
             }
         }
-        i = group_end;
+        i += 1;
     }
     ys
 }
@@ -619,30 +618,16 @@ pub(super) fn render_jianpu_measure(
             })
             .collect();
 
-        let group_end = group_indices.iter().max().copied().unwrap_or(i) + 1;
-
-        // Top layer only: consider only primary-voice notes at this position.
-        let group_voice1: Vec<usize> = group_indices
-            .iter()
-            .filter(|&k| measure.notes[*k].voice.unwrap_or(TOP_VOICE) == primary_voice)
-            .copied()
-            .collect();
-
-        if group_voice1.is_empty() {
-            i = group_end;
+        // Keep all notes on this staff at this X position (all voices and chord notes).
+        // Process each X-group once at its lowest note index, advancing by 1 so non-contiguous
+        // multi-voice groups (separated by <backup>) never skip intermediate notes.
+        if group_indices.iter().min().copied() != Some(i) {
+            i += 1;
             continue;
         }
 
-        // Only process when we're at the first primary-voice note at this position.
-        // Advance by one when not, so we go through every note and don't skip past it.
-        let voice1_principal = group_voice1.iter().min().copied();
-        if voice1_principal != Some(i) {
-            i = i + 1;
-            continue;
-        }
-
-        let group_len_voice1 = group_voice1.len();
-        if note.voice.unwrap_or(TOP_VOICE) == primary_voice && note.rest && group_len_voice1 == 1 {
+        let all_rests = group_indices.iter().all(|&k| measure.notes[k].rest);
+        if all_rests {
             let duration_quarters = note.duration as f64 / div;
             let (underlines, dot, dashes) = duration_to_jianpu(duration_quarters, note.dot);
             let slot_count = slot_count_for_duration(duration_quarters);
@@ -652,16 +637,18 @@ pub(super) fn render_jianpu_measure(
                 let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
             }
-            current_slot_index += slot_count;
-            i = group_end;
+            if note.voice.unwrap_or(TOP_VOICE) == primary_voice {
+                current_slot_index += slot_count;
+            }
+            i += 1;
             continue;
         }
 
-        if note.grace {
-            // Place grace above the main note (only primary-voice grace notes).
+        if group_indices.iter().all(|&k| measure.notes[k].grace) {
+            // Place grace above the main note.
             let main_top = jianpu_center_y - JIANPU_FONT_SIZE / 2.0;
             let grace_y = main_top - JIANPU_GRACE_FONT_SIZE / 2.0 - JIANPU_GRACE_MAIN_GAP;
-            for &k in group_voice1.iter() {
+            for &k in group_indices.iter() {
                 let grace_note = &measure.notes[k];
                 if grace_note.grace {
                     if let Some(ref pitch) = grace_note.pitch {
@@ -672,12 +659,12 @@ pub(super) fn render_jianpu_measure(
                     }
                 }
             }
-            i = group_end;
+            i += 1;
             continue;
         }
 
-        // Among primary-voice notes at this position, sort highest MIDI pitch first for vertical stacking.
-        let mut group_notes: Vec<(usize, &crate::model::Note)> = group_voice1
+        // Among all notes on this staff at this position, sort highest MIDI pitch first for vertical stacking.
+        let mut group_notes: Vec<(usize, &crate::model::Note)> = group_indices
             .iter()
             .map(|&k| (k, &measure.notes[k]))
             .collect();
@@ -728,7 +715,9 @@ pub(super) fn render_jianpu_measure(
             }
         }
 
-        current_slot_index += slot_count_for_duration(duration_quarters);
+        if group_indices.iter().any(|&k| measure.notes[k].voice.unwrap_or(TOP_VOICE) == primary_voice) {
+            current_slot_index += slot_count_for_duration(duration_quarters);
+        }
 
         // If this group is the start of a tuplet, draw bracket (tie) at the top with the number on it.
         let first_in_group = group_indices.iter().min().copied().unwrap_or(i);
@@ -762,7 +751,7 @@ pub(super) fn render_jianpu_measure(
             }
         }
 
-        i = group_end;
+        i += 1;
     }
 
     draw_jianpu_underlines(svg, &underline_items, JIANPU_FONT_SIZE);

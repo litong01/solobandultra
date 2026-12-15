@@ -232,55 +232,25 @@ pub fn extract_top_layer_from_part(
         .collect()
 }
 
-// ─── Jianpu preprocess: voice 1 only, drop chord notes ────────────────────────
-
-/// Determine the primary (top-layer) voice for a given staff in a measure.
-/// MusicXML commonly assigns voices 1–4 to staff 1, 5–8 to staff 2, etc.
-fn primary_voice_for_staff(measure: &Measure, staff_filter: i32) -> i32 {
-    let preferred = (staff_filter.max(1) - 1) * 4 + 1;
-    let mut min_voice: Option<i32> = None;
-    for note in &measure.notes {
-        if note.staff.unwrap_or(1) != staff_filter {
-            continue;
-        }
-        let v = note.voice.unwrap_or(DEFAULT_TOP_VOICE);
-        if v == preferred {
-            return preferred;
-        }
-        min_voice = Some(match min_voice {
-            Some(cur) => cur.min(v),
-            None => v,
-        });
-    }
-    min_voice.unwrap_or(DEFAULT_TOP_VOICE)
-}
+// ─── Jianpu preprocess: keep all notes on selected staves ─────────────────────
 
 /// Returns the set of note indices to keep for jianpu on a set of selected staves:
-/// for each selected staff, keeps all notes belonging to its primary voice (including
-/// `<chord/>` notes so stacked chords render vertically in jianpu).
+/// keeps all notes (all voices and `<chord/>` notes) on the selected staves so nothing is dropped.
 fn measure_keep_indices_jianpu_staves(measure: &Measure, staff_filters: &[i32]) -> HashSet<usize> {
-    let primary_voices: HashMap<i32, i32> = staff_filters
-        .iter()
-        .map(|&sf| (sf, primary_voice_for_staff(measure, sf)))
-        .collect();
     measure
         .notes
         .iter()
         .enumerate()
         .filter(|(_, note)| {
             let st = note.staff.unwrap_or(1);
-            if let Some(&pv) = primary_voices.get(&st) {
-                note.voice.unwrap_or(DEFAULT_TOP_VOICE) == pv
-            } else {
-                false
-            }
+            staff_filters.contains(&st)
         })
         .map(|(i, _)| i)
         .collect()
 }
 
-/// Simplify one measure for jianpu across one or more selected staves: keep each
-/// selected staff's primary-voice notes (including stacked chord notes). Preserves display order.
+/// Simplify one measure for jianpu across one or more selected staves: keep all notes
+/// (all voices and chord notes) on the selected staves. Preserves display order.
 pub fn simplify_measure_for_jianpu_staves(measure: &Measure, staff_filters: &[i32]) -> Vec<Note> {
     let keep = measure_keep_indices_jianpu_staves(measure, staff_filters);
     let mut out = Vec::new();

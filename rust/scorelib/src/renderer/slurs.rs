@@ -163,13 +163,10 @@ pub(super) fn collect_and_render_slurs_for_measure_jianpu(
         return;
     }
 
-    let primary_voice = super::jianpu::primary_voice_for_staff(measure, staff_filter.unwrap_or(1));
-
     for (i, note) in measure.notes.iter().enumerate() {
         if let Some(sf) = staff_filter {
             if note.staff.unwrap_or(1) != sf { continue; }
         }
-        if note.voice.unwrap_or(1) != primary_voice { continue; }
         if note.slurs.is_empty() || note.rest { continue; }
 
         let nx = note_positions[i];
