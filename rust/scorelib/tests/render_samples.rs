@@ -215,3 +215,71 @@ fn extract_height(svg: &str) -> f64 {
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(0.0)
 }
+
+/// Two voices on one staff with different words get separate lyric lines; a syllable both voices
+/// sing at the same beat is printed once.
+#[test]
+fn render_two_voices_lyrics_stack_and_shared_words_print_once() {
+    fn note(step: &str, oct: i32, dur: i32, ty: &str, voice: i32, lyrics: &[(i32, &str, &str)]) -> String {
+        let mut s = format!(
+            "<note><pitch><step>{step}</step><octave>{oct}</octave></pitch><duration>{dur}</duration><type>{ty}</type><voice>{voice}</voice><staff>1</staff>"
+        );
+        for (num, syl, text) in lyrics {
+            s.push_str(&format!("<lyric number=\"{num}\"><syllabic>{syl}</syllabic><text>{text}</text></lyric>"));
+        }
+        s.push_str("</note>");
+        s
+    }
+    let attrs = "<attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><staves>1</staves><clef><sign>G</sign><line>2</line></clef></attributes>";
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<score-partwise version=\"3.1\">
+<part-list><score-part id=\"P1\"><part-name>Choir</part-name></score-part></part-list>
+<part id=\"P1\">
+<measure number=\"1\">{attrs}
+{}{}{}{}
+<backup><duration>4</duration></backup>
+{}{}{}{}
+</measure>
+<measure number=\"2\">
+{}
+<backup><duration>4</duration></backup>
+{}
+</measure>
+</part>
+</score-partwise>",
+        note("C", 5, 1, "quarter", 1, &[(1, "begin", "Glo"), (2, "begin", "Praise")]),
+        note("D", 5, 1, "quarter", 1, &[(1, "end", "ry"), (2, "end", "be")]),
+        note("E", 5, 1, "quarter", 1, &[(1, "single", "to"), (2, "single", "to")]),
+        note("F", 5, 1, "quarter", 1, &[(1, "single", "God"), (2, "single", "God")]),
+        note("C", 4, 1, "quarter", 2, &[(1, "begin", "Glo")]),
+        note("D", 4, 1, "quarter", 2, &[(1, "end", "ry")]),
+        note("E", 4, 1, "quarter", 2, &[(1, "single", "a-")]),
+        note("F", 4, 1, "quarter", 2, &[(1, "single", "bove")]),
+        note("C", 5, 4, "whole", 1, &[(1, "single", "Lord")]),
+        note("C", 4, 4, "whole", 2, &[(1, "single", "Lord")]),
+    );
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+    let svg = scorelib::render_score_to_svg(&score, Some(700.0), None, false, 0);
+
+    // Shared syllables print once (soprano's copy wins).
+    assert_eq!(svg.matches("Glo -").count(), 1, "shared 'Glo' should print once");
+    assert_eq!(svg.matches(">ry<").count(), 1, "shared 'ry' should print once");
+    assert_eq!(svg.matches(">Lord<").count(), 1, "shared 'Lord' should print once");
+    // Each voice's own words print once.
+    assert_eq!(svg.matches("Praise -").count(), 1);
+    assert_eq!(svg.matches(">a-<").count(), 1);
+    assert_eq!(svg.matches(">bove<").count(), 1);
+
+    // The alto's words sit on a line below the soprano's two verse lines.
+    let y_of = |needle: &str| -> f64 {
+        let start = svg.find(needle).expect("text present");
+        let tail = &svg[..start];
+        let y_at = tail.rfind(" y=\"").expect("y attr") + 4;
+        let rest = &tail[y_at..];
+        rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    let praise_y = y_of("Praise -");
+    let alto_y = y_of(">a-<");
+    assert!(alto_y > praise_y, "alto line ({alto_y}) should sit below soprano verse 2 ({praise_y})");
+}

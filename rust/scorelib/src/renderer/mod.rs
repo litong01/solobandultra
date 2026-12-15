@@ -481,6 +481,42 @@ pub fn render_score_to_svg(
         };
         let lyrics_base_y = dir_words_y + dir_words_offset;
 
+        // ── Staff mode: each part's direction words and lyric block sit directly below its own staves ──
+        let mut part_dir_words_y: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+        let mut part_lyrics_base_y: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+        if !use_jianpu {
+            let measure_idxs: Vec<usize> = system.measures.iter().map(|ml| ml.measure_idx).collect();
+            for part_info in &system.parts {
+                let pidx = part_info.part_idx;
+                let ps = &part_states[pidx];
+                let bottom_staff_num = part_info.staff_nums.last().copied().unwrap_or(1);
+                let bottom_top = system_y
+                    + part_info.y_offset
+                    + (part_info.num_staves as f64 - 1.0) * (STAFF_HEIGHT + GRAND_STAFF_GAP);
+                let mut lowest = bottom_top + STAFF_HEIGHT;
+                for &mi in &measure_idxs {
+                    if mi >= score_for_render.parts[pidx].measures.len() { continue; }
+                    let measure = &score_for_render.parts[pidx].measures[mi];
+                    let y = measure_lowest_note_y(
+                        measure, bottom_top,
+                        ps.clefs.get(bottom_staff_num).and_then(|c| c.as_ref()),
+                        ps.transpose_octave + ps.octave_shift,
+                        Some(bottom_staff_num as i32),
+                    );
+                    if y > lowest { lowest = y; }
+                }
+                let below = max_below_dir_count(&score_for_render.parts[pidx], &measure_idxs);
+                let dir_y = (lowest + LYRICS_PAD_BELOW).max(bottom_top + LYRICS_MIN_Y_BELOW_STAFF);
+                let dir_offset = if part_info.lyric_plan.total_lines > 0 && below > 0 {
+                    DIRECTION_WORDS_HEIGHT + (below as f64 - 1.0) * DIRECTION_WORDS_LINE_HEIGHT
+                } else {
+                    0.0
+                };
+                part_dir_words_y.insert(pidx, dir_y);
+                part_lyrics_base_y.insert(pidx, dir_y + dir_offset);
+            }
+        }
+
         // ── Initialise per-part/staff open slurs from global carry-over ──
         let mut system_open_slurs: std::collections::HashMap<(usize, usize), std::collections::HashMap<i32, SlurStart>> =
             std::collections::HashMap::new();
@@ -549,6 +585,7 @@ pub fn render_score_to_svg(
                 let pidx = part_info.part_idx;
                 let part = &score_for_render.parts[pidx];
                 let ps = &mut part_states[pidx];
+                let part_dir_y = part_dir_words_y.get(&pidx).copied().unwrap_or(dir_words_y);
 
                 if ml.measure_idx >= part.measures.len() {
                     continue;
@@ -678,9 +715,9 @@ pub fn render_score_to_svg(
                                 let is_below = dir.placement.as_deref() == Some("below");
                                 let line_idx = if is_below { below_word_idx } else { above_word_idx };
                                 if is_jump {
-                                    render_jump_text(&mut svg, mx + mw - 4.0, staff_y, dir_words_y, dir.placement.as_deref(), text, line_idx);
+                                    render_jump_text(&mut svg, mx + mw - 4.0, staff_y, part_dir_y, dir.placement.as_deref(), text, line_idx);
                                 } else {
-                                    render_direction_words(&mut svg, mx, staff_y, dir_words_y, dir, line_idx);
+                                    render_direction_words(&mut svg, mx, staff_y, part_dir_y, dir, line_idx);
                                 }
                                 if is_below { below_word_idx += 1; } else { above_word_idx += 1; }
                             }
@@ -826,10 +863,21 @@ pub fn render_score_to_svg(
                     } else {
                         None
                     };
+                    // Staff mode: this voice's syllables go in the part's lyric block (plan);
+                    // jianpu keeps placing each numeral's lyric under its note.
+                    let (lyrics_y, lyric_plan) = if use_jianpu {
+                        (lyrics_base_y, None)
+                    } else {
+                        (
+                            part_lyrics_base_y.get(&pidx).copied().unwrap_or(lyrics_base_y),
+                            Some((&part_info.lyric_plan, ml.measure_idx)),
+                        )
+                    };
                     render_lyrics(
                         &mut svg, measure, &note_xs,
-                        lyrics_base_y, staff_filter,
+                        lyrics_y, staff_filter,
                         note_ys.as_deref(),
+                        lyric_plan,
                     );
                 }
 
@@ -945,7 +993,8 @@ pub fn compute_measure_positions(
         let mut y_offset = 0.0;
         for (i, pi) in system.parts.iter().enumerate() {
             let part_height = STAFF_HEIGHT
-                + (pi.num_staves as f64 - 1.0) * (STAFF_HEIGHT + GRAND_STAFF_GAP);
+                + (pi.num_staves as f64 - 1.0) * (STAFF_HEIGHT + GRAND_STAFF_GAP)
+                + pi.lyric_extra;
             y_offset += part_height;
             if i < system.parts.len() - 1 {
                 y_offset += PART_GAP;

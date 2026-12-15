@@ -233,8 +233,113 @@ pub(super) fn measure_lowest_note_y(
     lowest
 }
 
+/// Lyric lines for one part (one singer block) within one system.
+///
+/// Each voice in the part gets its own block of lines, stacked in (staff, voice) order.
+/// A voice's verses use lines `first_line .. first_line + max_verse`. A syllable that an
+/// earlier voice already prints at the same beat with the same verse and text is skipped,
+/// so shared words are printed once, as in printed hymnals.
+#[derive(Clone, Debug, Default)]
+pub(super) struct PartLyricPlan {
+    /// (staff, voice) -> index of that voice's first lyric line within the block.
+    pub(super) lane_first_line: std::collections::HashMap<(i32, i32), usize>,
+    /// Lyrics not printed because an earlier voice already prints them: (measure_idx, note_idx, lyric_idx).
+    pub(super) skipped: std::collections::HashSet<(usize, usize, usize)>,
+    /// Total lyric lines the block needs. Zero means the part has no lyrics in this system.
+    pub(super) total_lines: usize,
+    /// Vertical distance between lyric lines for this part.
+    pub(super) line_height: f64,
+}
+
+/// Plan the lyric lines for one part across the given measures (indices into `part.measures`).
+pub(super) fn plan_part_lyrics(part: &Part, measure_idxs: &[usize], divisions: i32) -> PartLyricPlan {
+    use std::collections::{HashMap, HashSet};
+
+    /// A single syllable that might be printed.
+    struct Entry {
+        lane: (i32, i32),
+        mi: usize,
+        ni: usize,
+        li: usize,
+        number: i32,
+        /// Identity of the printed syllable: (measure, beat, verse, text). Equal keys print once.
+        key: (usize, i64, i32, String),
+    }
+
+    let mut idxs: Vec<usize> = measure_idxs.to_vec();
+    idxs.sort_unstable();
+    idxs.dedup();
+
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut any_cjk = false;
+    for &mi in &idxs {
+        if mi >= part.measures.len() { continue; }
+        let measure = &part.measures[mi];
+        let beat_times = compute_note_beat_times(&measure.notes, divisions.max(1));
+        for (ni, note) in measure.notes.iter().enumerate() {
+            if note.lyrics.is_empty() { continue; }
+            let lane = (note.staff.unwrap_or(1), note.voice.unwrap_or(1));
+            let beat = beat_times.get(ni).copied().unwrap_or(0.0);
+            let beat_key = (beat * 1000.0).round() as i64;
+            for (li, lyric) in note.lyrics.iter().enumerate() {
+                if has_cjk(&lyric.text) { any_cjk = true; }
+                let number = lyric.number.max(1);
+                entries.push(Entry {
+                    lane,
+                    mi,
+                    ni,
+                    li,
+                    number,
+                    key: (mi, beat_key, number, lyric.text.clone()),
+                });
+            }
+        }
+    }
+
+    let mut lanes: Vec<(i32, i32)> = entries.iter().map(|e| e.lane).collect();
+    lanes.sort_unstable();
+    lanes.dedup();
+
+    // Walk voices in (staff, voice) order; the first voice to print a syllable owns it.
+    let mut owner: HashMap<(usize, i64, i32, String), (i32, i32)> = HashMap::new();
+    let mut skipped: HashSet<(usize, usize, usize)> = HashSet::new();
+    let mut lane_max: HashMap<(i32, i32), i32> = HashMap::new();
+    for lane in &lanes {
+        for e in entries.iter().filter(|e| e.lane == *lane) {
+            let owned_by_other = matches!(owner.get(&e.key), Some(o) if o != lane);
+            if owned_by_other {
+                skipped.insert((e.mi, e.ni, e.li));
+            } else {
+                owner.entry(e.key.clone()).or_insert(*lane);
+                let m = lane_max.entry(*lane).or_insert(0);
+                *m = (*m).max(e.number);
+            }
+        }
+    }
+
+    let mut lane_first_line: HashMap<(i32, i32), usize> = HashMap::new();
+    let mut next_line = 0usize;
+    for lane in &lanes {
+        let m = lane_max.get(lane).copied().unwrap_or(0);
+        if m > 0 {
+            lane_first_line.insert(*lane, next_line);
+            next_line += m as usize;
+        }
+    }
+
+    PartLyricPlan {
+        lane_first_line,
+        skipped,
+        total_lines: next_line,
+        line_height: if any_cjk { LYRICS_LINE_HEIGHT_CJK } else { LYRICS_LINE_HEIGHT },
+    }
+}
+
 /// When `note_y_positions` is `Some`, lyrics are placed under each note (same x as note, y = note_y + offset).
 /// Otherwise use `lyrics_base_y` + verse offset (staff/system baseline).
+///
+/// When `plan` is `Some((plan, measure_idx))`, each syllable is placed in its voice's own lines
+/// from the part's lyric plan, and syllables the plan marks as shared are not drawn.
 pub(super) fn render_lyrics(
     svg: &mut SvgBuilder,
     measure: &Measure,
@@ -242,6 +347,7 @@ pub(super) fn render_lyrics(
     lyrics_base_y: f64,
     staff_filter: Option<i32>,
     note_y_positions: Option<&[f64]>,
+    plan: Option<(&PartLyricPlan, usize)>,
 ) {
     for (i, note) in measure.notes.iter().enumerate() {
         if let Some(sf) = staff_filter {
@@ -256,14 +362,26 @@ pub(super) fn render_lyrics(
             lyrics_base_y
         };
 
-        let line_height = if measure.notes.iter().flat_map(|n| &n.lyrics).any(|l| has_cjk(&l.text)) {
+        let line_height = if let Some((p, _)) = plan {
+            p.line_height
+        } else if measure.notes.iter().flat_map(|n| &n.lyrics).any(|l| has_cjk(&l.text)) {
             LYRICS_LINE_HEIGHT_CJK
         } else {
             LYRICS_LINE_HEIGHT
         };
 
-        for lyric in &note.lyrics {
-            let verse_offset = (lyric.number.max(1) - 1) as f64 * line_height;
+        for (li, lyric) in note.lyrics.iter().enumerate() {
+            // Verse offset: within the voice's block when planned, otherwise by verse number alone.
+            let verse_offset = if let Some((p, mi)) = plan {
+                if p.skipped.contains(&(mi, i, li)) { continue; }
+                let first = p.lane_first_line
+                    .get(&(note.staff.unwrap_or(1), note.voice.unwrap_or(1)))
+                    .copied()
+                    .unwrap_or(0);
+                (first + (lyric.number.max(1) - 1) as usize) as f64 * line_height
+            } else {
+                (lyric.number.max(1) - 1) as f64 * line_height
+            };
             let lyric_y = ly + verse_offset;
 
             let display_text = match lyric.syllabic.as_deref() {

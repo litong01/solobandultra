@@ -25,6 +25,10 @@ pub(super) struct PartStaffInfo {
     pub(super) num_staves: usize,
     /// 1-based staff numbers to draw (e.g. [2] for bass clef only). Empty means draw all 1..=num_staves.
     pub(super) staff_nums: Vec<usize>,
+    /// Lyric lines for this part's voices, drawn below its staves (staff mode only).
+    pub(super) lyric_plan: PartLyricPlan,
+    /// Vertical space this part's lyric block adds below its staves.
+    pub(super) lyric_extra: f64,
 }
 
 pub(super) struct SystemLayout {
@@ -55,6 +59,22 @@ pub(super) struct MeasureLayout {
 // ═══════════════════════════════════════════════════════════════════════
 // Helper functions
 // ═══════════════════════════════════════════════════════════════════════
+
+/// Most "below" direction words (excluding jump text) on any one measure of `part` in the given measures.
+pub(super) fn max_below_dir_count(part: &Part, measure_idxs: &[usize]) -> usize {
+    measure_idxs.iter()
+        .filter(|&&mi| mi < part.measures.len())
+        .map(|&mi| {
+            part.measures[mi].directions.iter()
+                .filter(|dir| {
+                    dir.placement.as_deref() == Some("below")
+                        && dir.words.as_ref().map_or(false, |w: &String| !w.is_empty() && !is_jump_text(w))
+                })
+                .count()
+        })
+        .max()
+        .unwrap_or(0)
+}
 
 /// Detect the number of staves in a part.
 pub(super) fn detect_staves(part: &Part) -> usize {
@@ -567,18 +587,46 @@ pub(super) fn compute_layout_with_staff_filter(
 
         let mut parts_info: Vec<PartStaffInfo> = Vec::new();
         let mut y_offset = 0.0;
+        let system_measure_idxs: Vec<usize> = measures.iter().map(|ml| ml.measure_idx).collect();
 
         for (i, (pidx, staff_nums)) in parts_with_staves.iter().enumerate() {
             let num_staves = staff_nums.len();
+
+            // Staff mode: each part reserves its own lyric block below its staves, sized to the
+            // lines its voices use in this system. Jianpu keeps the system-wide reservation below.
+            let (lyric_plan, lyric_extra) = if use_jianpu {
+                (PartLyricPlan::default(), 0.0)
+            } else {
+                let part = &score.parts[*pidx];
+                let plan = plan_part_lyrics(part, &system_measure_idxs, divisions_per_part[*pidx]);
+                let below = max_below_dir_count(part, &system_measure_idxs);
+                let dir_extra = if plan.total_lines > 0 && below > 0 {
+                    DIRECTION_WORDS_HEIGHT + (below as f64 - 1.0) * DIRECTION_WORDS_LINE_HEIGHT
+                } else {
+                    0.0
+                };
+                let extra = if plan.total_lines > 0 {
+                    LYRICS_MIN_Y_BELOW_STAFF - STAFF_HEIGHT
+                        + plan.total_lines as f64 * plan.line_height
+                        + dir_extra
+                } else {
+                    0.0
+                };
+                (plan, extra)
+            };
+
             parts_info.push(PartStaffInfo {
                 part_idx: *pidx,
                 y_offset,
                 num_staves,
                 staff_nums: staff_nums.clone(),
+                lyric_plan,
+                lyric_extra,
             });
 
             let part_height = STAFF_HEIGHT
-                + (num_staves as f64 - 1.0) * (STAFF_HEIGHT + GRAND_STAFF_GAP);
+                + (num_staves as f64 - 1.0) * (STAFF_HEIGHT + GRAND_STAFF_GAP)
+                + lyric_extra;
             y_offset += part_height;
 
             if i < parts_with_staves.len() - 1 {
@@ -631,7 +679,7 @@ pub(super) fn compute_layout_with_staff_filter(
         } else {
             LYRICS_LINE_HEIGHT
         };
-        let lyrics_extra = if max_lyric_verses > 0 {
+        let lyrics_extra = if use_jianpu && max_lyric_verses > 0 {
             LYRICS_MIN_Y_BELOW_STAFF - STAFF_HEIGHT + max_lyric_verses as f64 * lyrics_line_height
                 + dir_words_extra
         } else {
