@@ -9,9 +9,9 @@ pub(super) const PAGE_MARGIN_TOP: f64 = 30.0;
 // ── Staff dimensions ────────────────────────────────────────────────
 pub(super) const STAFF_LINE_SPACING: f64 = 10.0; // distance between staff lines
 pub(super) const STAFF_HEIGHT: f64 = 40.0; // 5 lines, 4 spaces
-pub(super) const SYSTEM_SPACING: f64 = 90.0; // vertical space between systems
-pub(super) const GRAND_STAFF_GAP: f64 = 60.0; // vertical gap between staves in a grand staff
-pub(super) const PART_GAP: f64 = 80.0; // vertical gap between different parts/instruments
+pub(super) const SYSTEM_SPACING: f64 = 72.0; // vertical space between systems
+pub(super) const GRAND_STAFF_GAP: f64 = 46.0; // vertical gap between staves in a grand staff
+pub(super) const PART_GAP: f64 = 52.0; // vertical gap between different parts/instruments
 pub(super) const BRACE_WIDTH: f64 = 10.0; // width of the brace/bracket
 
 // ── Header ──────────────────────────────────────────────────────────
@@ -22,6 +22,9 @@ pub(super) const FIRST_SYSTEM_TOP: f64 = PAGE_MARGIN_TOP + HEADER_HEIGHT;
 /// Extra horizontal space reserved before the clef on the first system for
 /// the instrument name and tempo marking.
 pub(super) const INSTRUMENT_PREFIX_WIDTH: f64 = 80.0;
+/// Extra horizontal space reserved before the clef on continuation systems
+/// (systems 2+) in multi-part staff scores for abbreviated part labels (e.g. "S.", "Pno.").
+pub(super) const CONTINUATION_PREFIX_WIDTH: f64 = 42.0;
 pub(super) const CLEF_SPACE: f64 = 32.0; // horizontal space for clef at system start
 pub(super) const KEY_SIG_SHARP_SPACE: f64 = 10.0;
 pub(super) const KEY_SIG_FLAT_SPACE: f64 = 8.0;
@@ -53,6 +56,8 @@ pub(super) const MIN_MEASURE_WIDTH: f64 = 38.0;
 /// Minimum measure width for jianpu (can be tighter; key/time drawn inline).
 pub(super) const JIANPU_MIN_MEASURE_WIDTH: f64 = 18.0;
 pub(super) const PER_BEAT_MIN_WIDTH: f64 = 55.0;
+/// Minimum width per beat for staff notation (allows 4 measures/system on desktop/tablet).
+pub(super) const STAFF_PER_BEAT_MIN_WIDTH: f64 = 34.0;
 pub(super) const CHORD_SYMBOL_OFFSET_Y: f64 = -18.0; // above staff
 /// Pixels per note slot for jianpu measure width estimate (row-level allocation).
 pub(super) const JIANPU_ESTIMATE_PER_SLOT: f64 = 24.0;

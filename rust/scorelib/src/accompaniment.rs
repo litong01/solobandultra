@@ -1820,6 +1820,7 @@ mod tests {
                     words_font_style: None,
                     octave_shift_type: None,
                     octave_shift_size: 0,
+                    dynamics: None,
                 }],
                 new_system: false,
                 new_page: false,

@@ -10,10 +10,11 @@ use super::beat_map::compute_note_beat_times;
 pub(super) const LATIN_FONT_STACK: &str = "Edwin, Georgia, serif";
 
 /// The CJK font stack used for all Chinese/Japanese/Korean text.
-/// "Noto Sans CJK" is the app-bundled font (NotoSansCJK-Regular.ttc, declared via @font-face).
-/// It covers Chinese (SC/TC), Japanese, and Korean. Remaining entries are system fallbacks.
+/// Prefers Kaiti / Songti (traditional music-engraving look on Apple platforms),
+/// falling back to the app-bundled "Noto Sans CJK" (NotoSansCJK-Regular.ttc via @font-face)
+/// on Android and devices without Kaiti/Songti installed.
 pub(super) const CJK_FONT_STACK: &str =
-    "Noto Sans CJK, Kaiti TC, Kaiti SC, KaiTi, STKaiti, PingFang SC, Noto Sans CJK SC, sans-serif";
+    "Kaiti SC, Kaiti TC, KaiTi, STKaiti, Songti SC, Songti TC, Noto Sans CJK, PingFang SC, Noto Sans CJK SC, serif";
 
 /// Returns true if `text` contains any character that should use the CJK font (Noto Sans CJK):
 /// Chinese (ideographs), Japanese (Kanji, Hiragana, Katakana), or Korean (Hangul).
@@ -44,11 +45,11 @@ pub(super) fn font_for_text(text: &str) -> &'static str {
 
 pub(super) const LYRICS_COLOR: &str = "#000000";
 pub(super) const LYRICS_FONT_SIZE: f64 = 13.0;
-pub(super) const LYRICS_FONT_SIZE_CJK: f64 = 19.0;
+pub(super) const LYRICS_FONT_SIZE_CJK: f64 = 15.5;
 pub(super) const LYRICS_PAD_BELOW: f64 = 16.0;
 pub(super) const LYRICS_LINE_HEIGHT: f64 = 16.0;
 /// Line height between lyric verses when using CJK font (larger font needs more vertical space).
-pub(super) const LYRICS_LINE_HEIGHT_CJK: f64 = 23.0;
+pub(super) const LYRICS_LINE_HEIGHT_CJK: f64 = 19.5;
 pub(super) const LYRICS_MIN_Y_BELOW_STAFF: f64 = 54.0;
 /// When lyrics are positioned from note (e.g. jianpu), vertical distance below the note to the lyric baseline.
 pub(super) const LYRICS_BELOW_NOTE_OFFSET: f64 = 28.0;
@@ -57,10 +58,11 @@ pub(super) const DIRECTION_WORDS_LINE_HEIGHT: f64 = 15.0;
 
 // ── OSMD-inspired lyrics spacing constants ──────────────────────────
 
-const LYRICS_CHAR_WIDTH_FACTOR: f64 = 0.55;
+const LYRICS_CHAR_WIDTH_FACTOR: f64 = 0.60;
 pub(super) const LYRICS_MIN_GAP: f64 = 6.0;
 pub(super) const LYRICS_DASH_EXTRA_GAP: f64 = 8.0;
-pub(super) const LYRICS_OVERLAP_INTO_NEXT_MEASURE: f64 = 20.0;
+/// Do not allow lyrics to spill past the right barline into the next measure.
+pub(super) const LYRICS_OVERLAP_INTO_NEXT_MEASURE: f64 = 0.0;
 pub(super) const MAX_LYRICS_ELONGATION_FACTOR: f64 = 2.5;
 
 // ── Text width helpers ──────────────────────────────────────────────
@@ -190,25 +192,20 @@ pub(super) fn lyrics_min_measure_width(
     let mut total = 0.0;
     for i in 0..events.len() {
         if i == 0 {
+            // Left half of the first syllable (clearance from left barline)
             total += events[i].text_width / 2.0;
         }
         if i > 0 {
+            // Center-to-center distance from event[i-1] to event[i]
             total += lyric_pair_min_spacing(&events[i - 1], &events[i]);
         }
     }
-    // Only add the last event's right half when there is a single event; for 2+ events
-    // it was already included in lyric_pair_min_spacing(events[n-2], events[n-1]).
-    if events.len() == 1 {
-        if let Some(last) = events.last() {
-            let right_half = if last.is_last {
-                (last.text_width / 2.0 - LYRICS_OVERLAP_INTO_NEXT_MEASURE).max(0.0)
-            } else {
-                last.text_width / 2.0
-            };
-            total += right_half;
-        }
+    // Right half of the last syllable (clearance to right barline)
+    if let Some(last) = events.last() {
+        total += last.text_width / 2.0;
     }
-    total += 28.0;
+    // Left + right barline clearance (5px each side) plus small safety buffer
+    total += 16.0;
 
     let cap = beat_based_width * MAX_LYRICS_ELONGATION_FACTOR;
     total.min(cap)
@@ -417,7 +414,7 @@ pub(super) fn render_lyrics(
                 center_x, lyric_y,
                 &display_text,
                 font_size,
-                "bold",
+                "normal",
                 LYRICS_COLOR,
                 "middle",
                 Some(family),

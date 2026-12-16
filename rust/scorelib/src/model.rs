@@ -365,6 +365,9 @@ pub struct Direction {
     /// Octave-shift size: 8 (1 octave), 15 (2 octaves), 22 (3 octaves)
     #[serde(default)]
     pub octave_shift_size: i32,
+    /// Dynamic marking from <direction-type>/<dynamics> (e.g., "mf", "mp", "f", "p")
+    #[serde(default)]
+    pub dynamics: Option<String>,
 }
 
 /// A metronome marking (e.g., quarter = 120).

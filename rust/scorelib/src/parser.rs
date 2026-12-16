@@ -410,6 +410,7 @@ fn parse_measure(node: &Node) -> Measure {
                         words_font_style: None,
                         octave_shift_type: None,
                         octave_shift_size: 0,
+                        dynamics: None,
                     });
                 }
             }
@@ -812,6 +813,7 @@ fn parse_direction(node: &Node) -> Option<Direction> {
     let mut sound_tocoda = false;
     let mut octave_shift_type: Option<String> = None;
     let mut octave_shift_size: i32 = 0;
+    let mut dynamics: Option<String> = None;
 
     for child in node.children().filter(|n| n.is_element()) {
         match child.tag_name().name() {
@@ -843,6 +845,18 @@ fn parse_direction(node: &Node) -> Option<Direction> {
                             octave_shift_size = dt_child.attribute("size")
                                 .and_then(|s| s.parse::<i32>().ok())
                                 .unwrap_or(8);
+                        }
+                        "dynamics" => {
+                            if let Some(dyn_el) = dt_child.children().find(|n| n.is_element()) {
+                                let tag = dyn_el.tag_name().name();
+                                if tag == "other-dynamics" {
+                                    if let Some(t) = dyn_el.text().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                                        dynamics = Some(t.to_string());
+                                    }
+                                } else {
+                                    dynamics = Some(tag.to_string());
+                                }
+                            }
                         }
                         _ => {}
                     }
@@ -880,7 +894,8 @@ fn parse_direction(node: &Node) -> Option<Direction> {
         || sound_dalsegno
         || sound_fine
         || sound_tocoda
-        || octave_shift_type.is_some();
+        || octave_shift_type.is_some()
+        || dynamics.is_some();
 
     if has_content {
         Some(Direction {
@@ -898,6 +913,7 @@ fn parse_direction(node: &Node) -> Option<Direction> {
             words_font_style,
             octave_shift_type,
             octave_shift_size,
+            dynamics,
         })
     } else {
         None

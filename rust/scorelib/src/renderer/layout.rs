@@ -221,7 +221,7 @@ pub(super) fn compute_layout_with_staff_filter(
                 }
             }
 
-            let mut w = (beats * PER_BEAT_MIN_WIDTH).max(MIN_MEASURE_WIDTH);
+            let mut w = (beats * STAFF_PER_BEAT_MIN_WIDTH).max(MIN_MEASURE_WIDTH);
             if has_key_change[mi] {
                 let old_fifths = if mi > 0 {
                     running_keys[mi - 1].as_ref().map_or(0, |k| k.fifths)
@@ -346,10 +346,15 @@ pub(super) fn compute_layout_with_staff_filter(
             measure_min_widths_staff[mi]
         };
         let key_at_mi = running_keys[mi].as_ref();
+        let cont_extra = if !use_jianpu && parts_with_staves.len() > 1 {
+            CONTINUATION_PREFIX_WIDTH
+        } else {
+            0.0
+        };
         let later_prefix = if use_jianpu {
             0.0
         } else {
-            CLEF_SPACE + key_sig_width(key_at_mi)
+            cont_extra + CLEF_SPACE + key_sig_width(key_at_mi)
         };
         let available_later = content_width - later_prefix;
         let available = if is_first_system { available_first } else { available_later };
@@ -389,7 +394,13 @@ pub(super) fn compute_layout_with_staff_filter(
                 + if show_time_sig { TIME_SIG_SPACE } else { 0.0 }
         };
 
-        let extra_prefix = if is_first { INSTRUMENT_PREFIX_WIDTH } else { 0.0 };
+        let extra_prefix = if is_first {
+            INSTRUMENT_PREFIX_WIDTH
+        } else if !use_jianpu && parts_with_staves.len() > 1 {
+            CONTINUATION_PREFIX_WIDTH
+        } else {
+            0.0
+        };
         let x_start = PAGE_MARGIN_LEFT + extra_prefix + prefix_width;
         let x_end = PAGE_MARGIN_LEFT + content_width;
         let available = x_end - x_start;
@@ -403,7 +414,10 @@ pub(super) fn compute_layout_with_staff_filter(
             let s = if total > 0.0 { available / total } else { 1.0 };
             (weights, s)
         } else {
-            let weights: Vec<f64> = group.iter().map(|&mi| measure_beats[mi]).collect();
+            let weights: Vec<f64> = group
+                .iter()
+                .map(|&mi| measure_min_widths_staff[mi])
+                .collect();
             let total: f64 = weights.iter().sum();
             let s = if total > 0.0 { available / total } else { 1.0 };
             (weights, s)
@@ -506,6 +520,16 @@ pub(super) fn compute_layout_with_staff_filter(
             }
 
             let lyric_evts = collect_lyric_events(&score.parts, parts_with_staves, mi, &divisions_per_part);
+            if !use_jianpu {
+                if let Some(first_ev) = lyric_evts.first() {
+                    if first_ev.beat_time < 0.001 {
+                        left_inset = left_inset.max(first_ev.text_width / 2.0 + 5.0);
+                    }
+                }
+                if let Some(last_ev) = lyric_evts.last() {
+                    right_inset = right_inset.max(last_ev.text_width / 2.0 + 5.0);
+                }
+            }
             let nominal_quarters = running_times[mi]
                 .as_ref()
                 .map(|ts| {

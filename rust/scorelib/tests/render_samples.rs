@@ -568,6 +568,10 @@ fn render_unbreakable_svg() {
     assert!(svg.contains("听"), "SVG should contain distinct Chinese lyrics (Alto)");
     assert!(svg.contains("Through"), "SVG should contain English lyrics (Soprano)");
     assert!(svg.contains("Hear"), "SVG should contain distinct English lyrics (Alto)");
+    assert!(svg.contains(">mf<"), "SVG should render dynamics (mf)");
+    assert!(svg.contains(">Em<"), "SVG should render Piano chord symbols (Em)");
+    assert!(svg.contains(">Soprano<"), "SVG should render full part name on first system");
+    assert!(svg.contains(">S.<"), "SVG should render abbreviated part name on continuation systems");
     assert!(svg.contains("<ellipse"), "SVG should contain noteheads");
 
     let out = output_dir().join("unbreakable.svg");

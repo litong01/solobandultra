@@ -91,9 +91,22 @@ pub(super) fn render_instrument_name(
     part: &crate::model::Part,
     staff_y: f64,
     num_staves: usize,
+    is_first_system: bool,
+    prefix_width: f64,
 ) {
-    // Priority: abbreviation → part-name → instrument-name from <score-instrument>
-    let label: &str = if let Some(abbr) = part.abbreviation.as_deref().filter(|s| !is_auto_id(s)) {
+    // On the first system prefer full part name (like MuseScore: "Soprano", "Violin", "Piano");
+    // on continuation systems prefer abbreviation ("S.", "Vln.", "Pno.").
+    let label: &str = if is_first_system {
+        if !is_auto_id(&part.name) {
+            &part.name
+        } else if let Some(iname) = part.instrument_name.as_deref().filter(|s| !is_auto_id(s)) {
+            iname
+        } else if let Some(abbr) = part.abbreviation.as_deref().filter(|s| !is_auto_id(s)) {
+            abbr
+        } else {
+            return;
+        }
+    } else if let Some(abbr) = part.abbreviation.as_deref().filter(|s| !is_auto_id(s)) {
         abbr
     } else if !is_auto_id(&part.name) {
         &part.name
@@ -123,10 +136,11 @@ pub(super) fn render_instrument_name(
         } else {
             first.to_string()
         };
-        if candidate.chars().count() <= 14 {
+        let max_chars = if is_first_system { 14 } else { 6 };
+        if candidate.chars().count() <= max_chars {
             candidate
         } else {
-            let mut s: String = candidate.chars().take(13).collect();
+            let mut s: String = candidate.chars().take(max_chars - 1).collect();
             s.push('.');
             s
         }
@@ -135,15 +149,39 @@ pub(super) fn render_instrument_name(
     // Vertical centre across all staves in the part
     let total_staff_height = STAFF_HEIGHT
         + (num_staves as f64 - 1.0) * (STAFF_HEIGHT + GRAND_STAFF_GAP);
-    let center_y = staff_y + total_staff_height / 2.0 + 5.0; // +5 for optical baseline offset
+    let center_y = staff_y + total_staff_height / 2.0 + 4.5; // +4.5 for optical baseline offset
 
-    // Centre horizontally in the instrument-prefix band that precedes the clef.
-    let cx = PAGE_MARGIN_LEFT + INSTRUMENT_PREFIX_WIDTH / 2.0;
+    // Right-align cleanly just before the left barline / brace, matching engraved scores.
+    let right_pad = if num_staves > 1 { 14.0 } else { 8.0 };
+    let rx = PAGE_MARGIN_LEFT + prefix_width - right_pad;
+    let font_size = if is_first_system { 12.5 } else { 11.5 };
     svg.elements.push(format!(
         "<text x=\"{:.1}\" y=\"{:.1}\" \
-         font-size=\"13\" font-weight=\"bold\" font-style=\"italic\" \
-         fill=\"#333333\" text-anchor=\"middle\">{}</text>",
-        cx, center_y, escape_xml(&display)
+         font-family=\"Georgia, 'Times New Roman', serif\" \
+         font-size=\"{:.1}\" fill=\"#222222\" text-anchor=\"end\">{}</text>",
+        rx, center_y, font_size, escape_xml(&display)
+    ));
+}
+
+/// Render a dynamic marking (e.g. "mf", "mp", "f", "p") above or below the staff.
+pub(super) fn render_dynamics(
+    svg: &mut SvgBuilder,
+    x: f64,
+    staff_y: f64,
+    dynamics: &str,
+    placement: Option<&str>,
+) {
+    let y = if placement == Some("below") {
+        staff_y + STAFF_HEIGHT + 18.0
+    } else {
+        staff_y - 15.0
+    };
+    svg.elements.push(format!(
+        "<text x=\"{:.1}\" y=\"{:.1}\" \
+         font-family=\"Georgia, 'Times New Roman', serif\" \
+         font-size=\"15\" font-weight=\"bold\" font-style=\"italic\" \
+         fill=\"#1a1a1a\" text-anchor=\"start\">{}</text>",
+        x, y, escape_xml(dynamics)
     ));
 }
 

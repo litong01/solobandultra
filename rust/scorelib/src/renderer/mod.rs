@@ -305,12 +305,17 @@ pub fn render_score_to_svg(
 
         // On the first system the instrument-name band sits to the left of
         // the staff, so everything (staff lines, clef, key, time, brace)
-        // starts INSTRUMENT_PREFIX_WIDTH units further right.
-        let sys_prefix_x = if sys_idx == 0 {
-            PAGE_MARGIN_LEFT + INSTRUMENT_PREFIX_WIDTH
+        // starts INSTRUMENT_PREFIX_WIDTH units further right. On continuation
+        // systems of multi-part staff scores, reserve CONTINUATION_PREFIX_WIDTH
+        // for abbreviated part labels (e.g. "S.", "Vln.", "Pno.").
+        let prefix_band_width = if sys_idx == 0 {
+            INSTRUMENT_PREFIX_WIDTH
+        } else if !use_jianpu && system.parts.len() > 1 {
+            CONTINUATION_PREFIX_WIDTH
         } else {
-            PAGE_MARGIN_LEFT
+            0.0
         };
+        let sys_prefix_x = PAGE_MARGIN_LEFT + prefix_band_width;
 
         // ── Staff lines, clefs, key/time signatures per part (or Jianpu time only) ──
         for part_info in &system.parts {
@@ -359,14 +364,16 @@ pub fn render_score_to_svg(
                 render_brace(&mut svg, sys_prefix_x - 2.0, top_y, bottom_y);
             }
 
-            // Instrument name — first system only, left of the first staff
-            if sys_idx == 0 {
+            // Instrument name — full name on first system, abbreviation on continuation systems (multi-part staff)
+            if sys_idx == 0 || (!use_jianpu && system.parts.len() > 1) {
                 let top_staff_y = system_y + part_info.y_offset;
                 render_instrument_name(
                     &mut svg,
                     &score_for_render.parts[part_info.part_idx],
                     top_staff_y,
                     part_info.num_staves,
+                    sys_idx == 0,
+                    prefix_band_width,
                 );
             }
         }
@@ -733,8 +740,17 @@ pub fn render_score_to_svg(
                         }
                     }
 
-                    // Chord symbols (only on top staff of first part)
-                    if display_idx == 0 && pidx == system.parts[0].part_idx {
+                    // Dynamics (on top staff of any part that has them)
+                    if display_idx == 0 {
+                        for dir in &measure.directions {
+                            if let Some(ref dyn_str) = dir.dynamics {
+                                render_dynamics(&mut svg, mx + 4.0, staff_y, dyn_str, dir.placement.as_deref());
+                            }
+                        }
+                    }
+
+                    // Chord symbols (on top staff of any part that has harmonies)
+                    if display_idx == 0 && !measure.harmonies.is_empty() {
                         render_harmonies(&mut svg, measure, mx, mw, staff_y);
                     }
 
