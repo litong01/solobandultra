@@ -508,3 +508,44 @@ fn render_three_four_untyped_measure_rest_in_staff_and_jianpu() {
         "jianpu mode must draw 2 dashes (`0 - -`) for a 3-beat measure rest, got {dash_lines}"
     );
 }
+
+/// A secondary voice's rests that fall while a primary-voice pitched note on the same staff is
+/// already sustaining (as in Chopin Trois Valses M81 staff 1: dotted half in voice 1 + quarter rest
+/// and half rest in voice 2) must not render as `0 -` on top of the sustaining note's dashes.
+#[test]
+fn render_jianpu_suppresses_secondary_rest_during_sustaining_note() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+<part id="P1">
+  <measure number="1">
+    <attributes>
+      <divisions>24</divisions>
+      <key><fifths>0</fifths></key>
+      <time><beats>3</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef>
+    </attributes>
+    <note><pitch><step>F</step><octave>5</octave></pitch><duration>72</duration><voice>1</voice><type>half</type><dot/></note>
+    <backup><duration>72</duration></backup>
+    <note><rest/><duration>24</duration><voice>2</voice><type>quarter</type></note>
+    <note><rest/><duration>48</duration><voice>2</voice><type>half</type></note>
+  </measure>
+</part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+    let jianpu_svg = scorelib::render_score_to_svg(&score, Some(600.0), None, true, 0);
+
+    assert!(jianpu_svg.contains(">4<"), "jianpu must render F5 as scale degree 4");
+    assert!(
+        !jianpu_svg.contains(">0<"),
+        "jianpu must not draw a secondary-voice rest `0` while F5 is sustaining across all 3 beats"
+    );
+    let dash_lines = jianpu_svg
+        .lines()
+        .filter(|l| l.contains("<line ") && l.contains(r#"stroke-width="1.8""#))
+        .count();
+    assert_eq!(
+        dash_lines, 2,
+        "jianpu must draw exactly 2 dashes (`4 - -`) for the 3-beat dotted half, got {dash_lines}"
+    );
+}

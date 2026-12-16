@@ -595,6 +595,10 @@ pub(super) fn render_jianpu_measure(
         );
     }
 
+    // Beat onsets (in quarters) for all notes in this measure, used to suppress redundant
+    // secondary-voice rests that fall while a pitched note on the same staff is already sustaining.
+    let note_beats = super::beat_map::compute_note_beat_times(&measure.notes, divisions);
+
     // Render each primary-voice note/chord/rest as SVG marks + serif digit; collect underline spans for beaming.
     const X_EPS: f64 = 0.5;
     let mut current_slot_index: f64 = 0.0;
@@ -652,7 +656,25 @@ pub(super) fn render_jianpu_measure(
 
         let all_rests = main_indices.iter().all(|&k| measure.notes[k].rest);
         if all_rests {
-            let lead_rest = &measure.notes[main_indices[0]];
+            let lead_idx = main_indices[0];
+            let lead_rest = &measure.notes[lead_idx];
+            // In single-line Jianpu, a rest means the staff is silent at that beat. If another
+            // voice on the same staff is already sustaining a pitched note across this beat
+            // (e.g. a dotted half in voice 1 while voice 2 has a half rest on beat 2), suppress
+            // the secondary rest so it does not collide with the sustaining note's dashes.
+            let rest_beat = note_beats.get(lead_idx).copied().unwrap_or(0.0);
+            let covered_by_sounding = measure.notes.iter().enumerate().any(|(k, other)| {
+                if other.rest || other.grace || other.staff.unwrap_or(1) != staff_filter {
+                    return false;
+                }
+                let other_start = note_beats.get(k).copied().unwrap_or(0.0);
+                let other_end = other_start + other.duration as f64 / div;
+                other_start <= rest_beat + 1e-4 && rest_beat < other_end - 1e-4
+            });
+            if covered_by_sounding {
+                i += 1;
+                continue;
+            }
             let duration_quarters = lead_rest.duration as f64 / div;
             let (underlines, dot, dashes) = duration_to_jianpu(duration_quarters, lead_rest.dot);
             let slot_count = slot_count_for_duration(duration_quarters);
