@@ -549,3 +549,34 @@ fn render_jianpu_suppresses_secondary_rest_during_sustaining_note() {
         "jianpu must draw exactly 2 dashes (`4 - -`) for the 3-beat dotted half, got {dash_lines}"
     );
 }
+
+#[test]
+fn render_unbreakable_svg() {
+    let path = sheetmusic_dir().join("unbreakable.musicxml");
+    let score = parse_file(&path).expect("Failed to parse unbreakable.musicxml");
+
+    assert_eq!(score.parts.len(), 5, "Expected 5 parts (Soprano, Alto, Violin, Cello, Piano)");
+    for part in &score.parts {
+        assert_eq!(part.measures.len(), 48, "Expected 48 measures in part {}", part.name);
+    }
+
+    let svg = render_score_to_svg(&score, None, None, false, 0);
+    assert!(svg.starts_with("<svg"), "Output should be SVG");
+    assert!(svg.contains("</svg>"), "SVG should be closed");
+    assert!(svg.contains("Unbreakable"), "SVG should contain English title");
+    assert!(svg.contains("坚"), "SVG should contain Chinese lyrics (Soprano)");
+    assert!(svg.contains("听"), "SVG should contain distinct Chinese lyrics (Alto)");
+    assert!(svg.contains("Through"), "SVG should contain English lyrics (Soprano)");
+    assert!(svg.contains("Hear"), "SVG should contain distinct English lyrics (Alto)");
+    assert!(svg.contains("<ellipse"), "SVG should contain noteheads");
+
+    let out = output_dir().join("unbreakable.svg");
+    std::fs::write(&out, &svg).expect("Failed to write unbreakable.svg");
+
+    let svg_phone = render_score_to_svg(&score, Some(390.0), None, false, 0);
+    assert!(svg_phone.starts_with("<svg"));
+    let out_phone = output_dir().join("unbreakable-phone.svg");
+    std::fs::write(&out_phone, &svg_phone).expect("Failed to write unbreakable-phone.svg");
+
+    println!("✓ Rendered unbreakable.svg ({} bytes, phone {} bytes)", svg.len(), svg_phone.len());
+}
