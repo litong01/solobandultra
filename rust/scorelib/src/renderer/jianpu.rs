@@ -234,8 +234,8 @@ pub(super) fn duration_to_jianpu(
     let underlines = duration_to_underline_count(duration_quarters);
     let suffix_dashes = if duration_quarters >= 3.99 {
         3 // whole: one 1/4 note + three dashes
-    } else if dot && duration_quarters >= 1.99 {
-        2 // half dotted: one 1/4 note + two dashes
+    } else if duration_quarters >= 2.99 || (dot && duration_quarters >= 1.99) {
+        2 // 3 beats (dotted half or 3/4 full-measure rest): one 1/4 note + two dashes
     } else if duration_quarters >= 1.99 {
         1 // half: one 1/4 note + one dash
     } else {

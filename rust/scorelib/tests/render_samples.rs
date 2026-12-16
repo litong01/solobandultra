@@ -466,3 +466,45 @@ fn render_multi_instrument_global_staff_selection_in_staff_and_jianpu() {
         assert_eq!(has(&svg, "ZqPnTop") + has(&svg, "ZqPnBot") + has(&svg, "ZqTrp"), 0, "{mode} 4: other parts leaked in");
     }
 }
+
+/// A full-measure rest in 3/4 written as `<rest/><duration>72</duration>` (no `measure="yes"`,
+/// no `<type>`, no `<dot/>`, as in Chopin Trois Valses M1–M4 staff 2) must render as:
+/// - Staff mode: a centered whole rest (14x5 rectangle hanging from the 4th line), not a quarter rest.
+/// - Jianpu mode: `0 - -` (one `0` plus two duration dashes for the 3 beats), not `0 -`.
+#[test]
+fn render_three_four_untyped_measure_rest_in_staff_and_jianpu() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+<part id="P1">
+  <measure number="1">
+    <attributes>
+      <divisions>24</divisions>
+      <key><fifths>0</fifths></key>
+      <time><beats>3</beats><beat-type>4</beat-type></time>
+      <clef><sign>F</sign><line>4</line></clef>
+    </attributes>
+    <note><rest/><duration>72</duration><voice>1</voice></note>
+  </measure>
+</part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+
+    let staff_svg = scorelib::render_score_to_svg(&score, Some(600.0), None, false, 0);
+    assert!(
+        staff_svg.contains(r#"width="14.0" height="5.0""#),
+        "staff mode must render untyped 3/4 full-measure rest as a whole-rest rectangle"
+    );
+
+    let jianpu_svg = scorelib::render_score_to_svg(&score, Some(600.0), None, true, 0);
+    assert!(jianpu_svg.contains(">0<"), "jianpu mode must render rest digit 0");
+    // Jianpu dashes are drawn as horizontal <line> elements with stroke-width="1.8".
+    let dash_lines = jianpu_svg
+        .lines()
+        .filter(|l| l.contains("<line ") && l.contains(r#"stroke-width="1.8""#))
+        .count();
+    assert_eq!(
+        dash_lines, 2,
+        "jianpu mode must draw 2 dashes (`0 - -`) for a 3-beat measure rest, got {dash_lines}"
+    );
+}

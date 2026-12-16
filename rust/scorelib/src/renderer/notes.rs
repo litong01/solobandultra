@@ -62,12 +62,13 @@ pub(super) fn render_notes(
         let nx = note_positions[i];
 
         if note.rest {
-            let rest_x = if note.measure_rest || note.note_type.is_none() || is_solo_rest {
+            let is_whole_measure_rest = note.measure_rest || note.note_type.is_none();
+            let rest_x = if is_whole_measure_rest || is_solo_rest {
                 measure_center_x
             } else {
                 nx
             };
-            render_rest(svg, rest_x, staff_y, note.note_type.as_deref(), note.measure_rest, note.dot);
+            render_rest(svg, rest_x, staff_y, note.note_type.as_deref(), is_whole_measure_rest, note.dot);
             continue;
         }
 
