@@ -152,6 +152,7 @@ mod tests {
             grace: false,
             grace_slash: false,
             slurs: vec![],
+            onset: None,
         }
     }
 
@@ -180,6 +181,7 @@ mod tests {
             grace: false,
             grace_slash: false,
             slurs: vec![],
+            onset: None,
         }
     }
 

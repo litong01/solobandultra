@@ -12,6 +12,13 @@ pub(super) const GRACE_NOTE_WIDTH: f64 = 8.0;
 /// using per-voice time tracking to handle MusicXML backup semantics.
 pub(super) fn compute_note_beat_times(notes: &[Note], divisions: i32) -> Vec<f64> {
     use std::collections::HashMap;
+    // Parsed notes carry their onset from the MusicXML time cursor (backup/forward aware), which
+    // keeps a voice's timing when it crosses between staves. Fall back to the per-voice clock below
+    // only for notes built without an onset.
+    if !notes.is_empty() && notes.iter().all(|n| n.onset.is_some()) {
+        let div = divisions.max(1) as f64;
+        return notes.iter().map(|n| n.onset.unwrap_or(0) as f64 / div).collect();
+    }
     // Use (staff, voice) as the key so that overlapping voice numbers
     // across staves (common in MuseScore exports) are tracked independently.
     type VoiceKey = (i32, i32);
@@ -378,5 +385,44 @@ pub(super) fn is_filled_note(note_type: Option<&str>) -> bool {
     match note_type {
         Some("whole") | Some("half") => false,
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Beat times (quarter notes) of the voice-5 notes in one measure of a part. Voice 5 starts on
+    /// staff 2 and crosses to staff 1 for its chords. Divisions carry forward from earlier measures.
+    fn voice_beats(score: &Score, measure_number: i32, voice: i32) -> Vec<f64> {
+        let part = &score.parts[0];
+        let mut divisions = 1;
+        for m in &part.measures {
+            if let Some(d) = m.attributes.as_ref().and_then(|a| a.divisions) {
+                divisions = d;
+            }
+            if m.number == measure_number {
+                let times = compute_note_beat_times(&m.notes, divisions);
+                return m
+                    .notes
+                    .iter()
+                    .zip(times)
+                    .filter(|(n, _)| n.voice == Some(voice))
+                    .map(|(_, t)| t)
+                    .collect();
+            }
+        }
+        panic!("measure {measure_number} not found");
+    }
+
+    #[test]
+    fn cross_staff_voice_chords_keep_their_beats() {
+        // Chopin Trois Valses, measures 11 and 12: voice 5 plays A2 on beat 1 (staff 2), then
+        // chords on beats 2 and 3 written on staff 1. Chords must not restart the clock at beat 1.
+        let score = crate::parse_file("../../sheetmusic/chopin-trois-valses.mxl").unwrap();
+        for m in [11, 12] {
+            let beats = voice_beats(&score, m, 5);
+            assert_eq!(beats, vec![0.0, 1.0, 1.0, 2.0, 2.0], "measure {m}");
+        }
     }
 }

@@ -518,6 +518,7 @@ mod tests {
                     default_y: None,
                     lyrics,
                     slurs: vec![],
+                    onset: None,
                 }],
                 harmonies: vec![],
                 barlines,

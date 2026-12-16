@@ -23,6 +23,7 @@ mod notes;
 mod staff;
 mod layout;
 mod jianpu;
+mod staff_home;
 
 use crate::model::*;
 use constants::*;
@@ -167,9 +168,11 @@ pub fn render_score_to_svg(
         return empty_svg("No staves in score");
     }
 
-    // Render directly from the parsed MusicXML score in both staff and jianpu modes
-    // so no notes, voices, or lyrics are ever dropped on any selected staff.
-    let score_for_render: &Score = score;
+    // Render directly from the parsed MusicXML score in both staff and jianpu modes so no
+    // notes, voices, or lyrics are dropped. Cross-staff voices follow their home staff when only
+    // some of a part's staves are selected.
+    let score_for_render_cow = staff_home::apply_staff_selection(score, &parts_with_staves);
+    let score_for_render: &Score = &score_for_render_cow;
 
     let layout = compute_layout_with_staff_filter(score_for_render, &parts_with_staves, page_width, use_jianpu);
 
@@ -977,7 +980,10 @@ pub fn compute_measure_positions(
         return (Vec::new(), Vec::new());
     }
 
-    let layout = compute_layout_with_staff_filter(score, &parts_with_staves, page_width, use_jianpu);
+    // Same staff-selection rules as `render_score_to_svg`, so cursor positions match the drawing.
+    let score_for_layout_cow = staff_home::apply_staff_selection(score, &parts_with_staves);
+    let score_for_layout: &Score = &score_for_layout_cow;
+    let layout = compute_layout_with_staff_filter(score_for_layout, &parts_with_staves, page_width, use_jianpu);
 
     let mut measure_positions = Vec::new();
     let mut system_positions = Vec::new();

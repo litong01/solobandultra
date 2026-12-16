@@ -344,15 +344,24 @@ fn parse_measure(node: &Node) -> Measure {
     // harmony elements.  In MusicXML, `<harmony>` appears before the note
     // it applies to, so we record the current position when we see one.
     let mut beat_offset: i32 = 0;
+    // Onset of the most recent principal (non-chord) note, shared by following chord notes.
+    let mut last_onset: i32 = 0;
 
     for child in node.children().filter(|n| n.is_element()) {
         match child.tag_name().name() {
             "attributes" => measure.attributes = Some(parse_attributes(&child)),
             "note" => {
-                let note = parse_note(&child);
-                // Chord notes share time with the previous note — don't advance
-                if !note.chord && !note.grace {
-                    beat_offset += note.duration;
+                let mut note = parse_note(&child);
+                // Record the MusicXML time cursor as this note's onset. Chord notes sit on the
+                // principal note's onset; grace notes take no time; other notes advance the cursor.
+                if note.chord {
+                    note.onset = Some(last_onset);
+                } else {
+                    note.onset = Some(beat_offset);
+                    last_onset = beat_offset;
+                    if !note.grace {
+                        beat_offset += note.duration;
+                    }
                 }
                 measure.notes.push(note);
             }
@@ -554,6 +563,7 @@ fn parse_note(node: &Node) -> Note {
         grace: false,
         grace_slash: false,
         slurs: Vec::new(),
+        onset: None,
     };
 
     for child in node.children().filter(|n| n.is_element()) {

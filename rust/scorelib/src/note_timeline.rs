@@ -255,6 +255,7 @@ mod tests {
                     grace: false,
                     grace_slash: false,
                     slurs: vec![],
+                    onset: None,
                 }],
                 harmonies: vec![],
                 barlines: vec![],

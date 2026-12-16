@@ -225,6 +225,11 @@ pub struct Note {
     pub grace_slash: bool,
     /// Slur events on this note (start/stop)
     pub slurs: Vec<SlurEvent>,
+    /// Onset of this note within its measure, in divisions, taken from the MusicXML time
+    /// cursor (which `<backup>` and `<forward>` move). Chord notes share their principal note's
+    /// onset. `None` for notes built outside the parser; timing then falls back to a per-voice clock.
+    #[serde(default)]
+    pub onset: Option<i32>,
 }
 
 /// A slur start or stop event on a note.

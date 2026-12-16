@@ -379,6 +379,11 @@ fn extract_melody(
             let note_staff = note.staff.unwrap_or(1);
             let vk: VoiceKey = (note_staff, note.voice.unwrap_or(1));
             let pos_div = voice_positions.entry(vk).or_insert(0.0);
+            // The parser's MusicXML time cursor is authoritative. It keeps a voice's timing
+            // when it crosses staves, which per-(staff, voice) tracking cannot follow.
+            if let Some(onset) = note.onset {
+                *pos_div = onset as f64;
+            }
 
             // Staff / voice filters: always advance position tracking (so timing
             // stays correct for notes we DO include), but only emit MIDI
@@ -428,7 +433,9 @@ fn extract_melody(
                 if emit && !note.rest {
                     if let Some(ref pitch) = note.pitch {
                         let midi_note = (pitch.to_midi() + instrument_transpose).max(0).min(127) as u8;
-                        let onset = voice_last_onset.get(&vk).copied().unwrap_or(0.0);
+                        let onset = note.onset.map(|o| o as f64).unwrap_or_else(|| {
+                            voice_last_onset.get(&vk).copied().unwrap_or(0.0)
+                        });
                         let note_time_ms = entry.timestamp_ms
                             + (onset / divisions / quarter_notes_in_measure)
                                 * entry.duration_ms;
@@ -774,6 +781,7 @@ mod tests {
                 default_y: None,
                 lyrics: vec![],
                 slurs: vec![],
+                onset: None,
             }],
             harmonies: vec![],
             barlines: vec![],
