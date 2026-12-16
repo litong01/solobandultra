@@ -414,3 +414,55 @@ fn render_sparse_verses_and_grace_notes_in_staff_and_jianpu() {
         }
     }
 }
+
+/// Piano (staves 1 & 2), trumpet (staff 3), sax (staff 4) in one score. Each part's note carries a
+/// unique lyric so rendered text shows which notes survived each staff selection.
+#[test]
+fn render_multi_instrument_global_staff_selection_in_staff_and_jianpu() {
+    let attrs_piano = "<attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves><clef number=\"1\"><sign>G</sign><line>2</line></clef><clef number=\"2\"><sign>F</sign><line>4</line></clef></attributes>";
+    let attrs_single = "<attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>";
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<score-partwise version=\"3.1\">
+<part-list>
+  <score-part id=\"P1\"><part-name>Piano</part-name></score-part>
+  <score-part id=\"P2\"><part-name>Brass</part-name></score-part>
+  <score-part id=\"P3\"><part-name>Woodwind</part-name></score-part>
+</part-list>
+<part id=\"P1\"><measure number=\"1\">{attrs_piano}
+  <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type><staff>1</staff><lyric number=\"1\"><syllabic>single</syllabic><text>ZqPnTop</text></lyric></note>
+  <backup><duration>4</duration></backup>
+  <note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><voice>5</voice><type>whole</type><staff>2</staff><lyric number=\"1\"><syllabic>single</syllabic><text>ZqPnBot</text></lyric></note>
+</measure></part>
+<part id=\"P2\"><measure number=\"1\">{attrs_single}
+  <note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type><lyric number=\"1\"><syllabic>single</syllabic><text>ZqTrp</text></lyric></note>
+</measure></part>
+<part id=\"P3\"><measure number=\"1\">{attrs_single}
+  <note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type><lyric number=\"1\"><syllabic>single</syllabic><text>ZqSax</text></lyric></note>
+</measure></part>
+</score-partwise>"
+    );
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+
+    for use_jianpu in [false, true] {
+        let mode = if use_jianpu { "jianpu" } else { "staff" };
+        let has = |svg: &str, s: &str| svg.matches(&format!(">{s}<")).count();
+
+        // Pianist: staves 1 and 2 → both hands, no trumpet or sax.
+        let svg = scorelib::render_score_to_svg(&score, Some(700.0), Some(&[1, 2]), use_jianpu, 0);
+        assert_eq!(has(&svg, "ZqPnTop"), 1, "{mode} 1,2: piano top missing");
+        assert_eq!(has(&svg, "ZqPnBot"), 1, "{mode} 1,2: piano bottom missing");
+        assert_eq!(has(&svg, "ZqTrp"), 0, "{mode} 1,2: trumpet leaked in");
+        assert_eq!(has(&svg, "ZqSax"), 0, "{mode} 1,2: sax leaked in");
+
+        // Trumpet: staff 3 only.
+        let svg = scorelib::render_score_to_svg(&score, Some(700.0), Some(&[3]), use_jianpu, 0);
+        assert_eq!(has(&svg, "ZqTrp"), 1, "{mode} 3: trumpet missing");
+        assert_eq!(has(&svg, "ZqPnTop") + has(&svg, "ZqPnBot") + has(&svg, "ZqSax"), 0, "{mode} 3: other parts leaked in");
+
+        // Sax: staff 4 only.
+        let svg = scorelib::render_score_to_svg(&score, Some(700.0), Some(&[4]), use_jianpu, 0);
+        assert_eq!(has(&svg, "ZqSax"), 1, "{mode} 4: sax missing");
+        assert_eq!(has(&svg, "ZqPnTop") + has(&svg, "ZqPnBot") + has(&svg, "ZqTrp"), 0, "{mode} 4: other parts leaked in");
+    }
+}
