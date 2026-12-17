@@ -198,6 +198,7 @@ pub(super) fn compute_beat_x_map(
         };
 
         let mut gaps: Vec<f64> = Vec::with_capacity(n);
+        let mut min_gaps: Vec<f64> = Vec::with_capacity(n);
         for i in 1..n {
             let lyrics_dist = match (event_at(unique_beats[i - 1]), event_at(unique_beats[i])) {
                 (Some(le), Some(re)) => lyric_pair_min_spacing(le, re),
@@ -205,18 +206,23 @@ pub(super) fn compute_beat_x_map(
                 (None, Some(re)) => re.text_width / 2.0,
                 (None, None) => 0.0,
             };
+            min_gaps.push(lyrics_dist);
             gaps.push(slot_weights[i - 1].max(lyrics_dist));
         }
-        gaps.push(slot_weights[n - 1]);
+        let last_lyric_right = unique_beats
+            .last()
+            .and_then(|&bt| event_at(bt))
+            .map_or(0.0, |ev| ev.text_width / 2.0);
+        min_gaps.push(last_lyric_right);
+        gaps.push(slot_weights[n - 1].max(last_lyric_right));
 
-        let total_gaps: f64 = gaps.iter().sum();
-        let scale = if total_gaps > 0.0 { usable_width / total_gaps } else { 1.0 };
+        fit_gaps_to_width(&mut gaps, &min_gaps, usable_width);
 
         let mut positions = Vec::with_capacity(n);
         let mut x = left_x;
         positions.push(x);
         for g in gaps.iter().take(n - 1) {
-            x += g * scale;
+            x += *g;
             positions.push(x);
         }
 
@@ -231,6 +237,7 @@ pub(super) fn compute_beat_x_map(
     };
 
     let mut gaps: Vec<f64> = Vec::with_capacity(n);
+    let mut min_gaps: Vec<f64> = Vec::with_capacity(n);
 
     let min_gap = min_note_spacing_override.unwrap_or(MIN_NOTE_SPACING);
 
@@ -246,7 +253,9 @@ pub(super) fn compute_beat_x_map(
             (None, None) => 0.0,
         };
 
-        gaps.push(prop_dist.max(lyrics_dist).max(min_gap));
+        let floor = lyrics_dist.max(min_gap);
+        min_gaps.push(floor);
+        gaps.push(prop_dist.max(floor));
     }
 
     // Trailing gap: space after the last note to the measure's right edge.
@@ -254,20 +263,17 @@ pub(super) fn compute_beat_x_map(
     let last_beat = unique_beats.last().copied().unwrap_or(0.0);
     let trailing_prop = ((total_q - last_beat) / total_q) * usable_width;
     let trailing_min = min_trailing_gap.unwrap_or(MIN_NOTE_SPACING);
+    let last_lyric_right = event_at(last_beat).map_or(0.0, |ev| ev.text_width / 2.0);
+    let trailing_floor = trailing_min.max(last_lyric_right);
     let mut trailing = match max_trailing_fraction {
-        Some(f) => trailing_prop.max(trailing_min).min(usable_width * f),
-        None => trailing_prop.max(trailing_min),
+        Some(f) => trailing_prop.max(trailing_floor).min(usable_width * f),
+        None => trailing_prop.max(trailing_floor),
     };
+    min_gaps.push(trailing_floor.min(trailing));
     gaps.push(trailing);
 
-    // Scale all gaps so they sum to exactly usable_width
-    let total_gaps: f64 = gaps.iter().sum();
-    let scale = if total_gaps > 0.0 { usable_width / total_gaps } else { 1.0 };
-
-    // Apply scale to gaps
-    for g in &mut gaps {
-        *g *= scale;
-    }
+    // Fit gaps to usable_width while preserving lyric/note floors.
+    fit_gaps_to_width(&mut gaps, &min_gaps, usable_width);
 
     // For jianpu: preserve minimum spacing between notes so short-note runs (16ths) don't sit on top of the next note.
     if let Some(min_jianpu) = min_note_spacing_override {
@@ -296,6 +302,41 @@ pub(super) fn compute_beat_x_map(
     }
 
     result
+}
+
+/// Compress `gaps` so they sum to `usable_width` while preserving `min_gaps`
+/// whenever `sum(min_gaps) <= usable_width`. Only the slack above each gap's
+/// floor is scaled down, so long notes (e.g. a trailing half note) absorb
+/// overflow instead of squeezing adjacent lyric syllables into each other.
+fn fit_gaps_to_width(gaps: &mut [f64], min_gaps: &[f64], usable_width: f64) {
+    let total_gaps: f64 = gaps.iter().sum();
+    if total_gaps <= 0.0 {
+        return;
+    }
+    if total_gaps <= usable_width {
+        let scale = usable_width / total_gaps;
+        for g in gaps.iter_mut() {
+            *g *= scale;
+        }
+        return;
+    }
+    let min_total: f64 = min_gaps.iter().sum();
+    if min_total <= usable_width {
+        let total_slack = total_gaps - min_total;
+        let avail_slack = usable_width - min_total;
+        let slack_scale = if total_slack > 0.0 { avail_slack / total_slack } else { 0.0 };
+        for (g, &floor) in gaps.iter_mut().zip(min_gaps.iter()) {
+            let slack = (*g - floor).max(0.0);
+            *g = floor + slack * slack_scale;
+        }
+    } else {
+        // Even the floors exceed usable_width: scale the floors themselves so
+        // trailing/proportional slack doesn't steal space from lyric gaps.
+        let scale = usable_width / min_total;
+        for (g, &floor) in gaps.iter_mut().zip(min_gaps.iter()) {
+            *g = floor * scale;
+        }
+    }
 }
 
 /// Look up the x position for a given beat time in the beat map.
@@ -391,6 +432,23 @@ pub(super) fn is_filled_note(note_type: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lyric_gaps_are_not_squeezed_by_trailing_long_note() {
+        // Reproduces measure 5 of old-hundredth: quarter "Lord", quarter "with", half "cheer -".
+        // In a 4/4 measure, the trailing half note has 50% of the proportional width; compressing
+        // must absorb overflow from that trailing slack rather than shrinking lyric gaps below
+        // their minimum spacing.
+        let mut gaps = vec![37.2, 41.1, 70.0];
+        let min_gaps = vec![37.2, 41.1, 19.5];
+        let usable_width = 140.0;
+        fit_gaps_to_width(&mut gaps, &min_gaps, usable_width);
+
+        assert!((gaps.iter().sum::<f64>() - usable_width).abs() < 1e-6);
+        assert!(gaps[0] >= min_gaps[0] - 1e-6, "gap 0 shrunk below lyric floor: {}", gaps[0]);
+        assert!(gaps[1] >= min_gaps[1] - 1e-6, "gap 1 shrunk below lyric floor: {}", gaps[1]);
+        assert!(gaps[2] >= min_gaps[2] - 1e-6, "trailing gap shrunk below floor: {}", gaps[2]);
+    }
 
     /// Beat times (quarter notes) of the voice-5 notes in one measure of a part. Voice 5 starts on
     /// staff 2 and crosses to staff 1 for its chords. Divisions carry forward from earlier measures.
