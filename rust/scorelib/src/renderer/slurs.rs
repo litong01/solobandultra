@@ -2,7 +2,8 @@
 
 use crate::model::*;
 use super::svg_builder::SvgBuilder;
-use super::beat_map::{pitch_to_staff_y, note_x_positions_from_beat_map};
+use super::beat_map::pitch_to_staff_y;
+use super::notes::compute_note_x_positions_with_collision_offsets;
 
 const SLUR_COLOR: &str = "#1a1a1a";
 const SLUR_NOTEHEAD_Y_OFFSET: f64 = 3.0;
@@ -41,7 +42,23 @@ pub(super) fn collect_and_render_slurs_for_measure(
         return;
     }
 
-    let note_positions = note_x_positions_from_beat_map(&measure.notes, divisions, beat_x_map);
+    let (note_positions, _) = compute_note_x_positions_with_collision_offsets(
+        measure, staff_y, clef, divisions, transpose_octave, staff_filter, beat_x_map,
+    );
+
+    // Detect whether this staff has multiple voices in this measure (polyphony).
+    // In single-voice music, slurs sit on the notehead side (!stem_up).
+    // In multi-voice polyphony on one staff, slurs sit on the stem side (stem_up -> above,
+    // stem_down -> below) so each voice's slur stays clear of the other voice (matching MuseScore).
+    let mut seen_voices = std::collections::HashSet::new();
+    for note in &measure.notes {
+        if note.rest || note.grace { continue; }
+        if let Some(sf) = staff_filter {
+            if note.staff.unwrap_or(1) != sf { continue; }
+        }
+        seen_voices.insert(note.voice.unwrap_or(1));
+    }
+    let multi_voice = seen_voices.len() >= 2;
 
     for (i, note) in measure.notes.iter().enumerate() {
         if let Some(sf) = staff_filter {
@@ -73,11 +90,18 @@ pub(super) fn collect_and_render_slurs_for_measure(
         for ev in &sorted_events {
             match ev.slur_type.as_str() {
                 "start" => {
+                    let effective_placement = ev.placement.clone().or_else(|| {
+                        if multi_voice {
+                            Some(if stem_up { "above" } else { "below" }.to_string())
+                        } else {
+                            None
+                        }
+                    });
                     open_slurs.insert(ev.number, SlurStart {
                         x: nx,
                         y: note_y,
                         stem_up,
-                        placement: ev.placement.clone(),
+                        placement: effective_placement,
                         staff_y,
                     });
                 }

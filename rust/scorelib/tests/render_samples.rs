@@ -584,3 +584,161 @@ fn render_unbreakable_svg() {
 
     println!("✓ Rendered unbreakable.svg ({} bytes, phone {} bytes)", svg.len(), svg_phone.len());
 }
+
+/// On a grand-staff part (2 staves), lyrics attached to staff 1 must render between staff 1
+/// and staff 2, while distinct lyrics attached to staff 2 must render below staff 2.
+#[test]
+fn render_grand_staff_lyrics_between_staves_and_below_staff2() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>SATB</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <key><fifths>0</fifths></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <staves>2</staves>
+        <clef number="1"><sign>G</sign><line>2</line></clef>
+        <clef number="2"><sign>F</sign><line>4</line></clef>
+      </attributes>
+      <note>
+        <pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>half</type><stem>down</stem><staff>1</staff>
+        <lyric number="1"><syllabic>single</syllabic><text>Upper</text></lyric>
+      </note>
+      <backup><duration>4</duration></backup>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>5</voice><type>half</type><stem>up</stem><staff>2</staff>
+        <lyric number="1"><syllabic>single</syllabic><text>Lower</text></lyric>
+      </note>
+    </measure>
+  </part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+    let svg = scorelib::render_score_to_svg(&score, Some(700.0), None, false, 0);
+
+    // Collect full-width horizontal staff line y coordinates (5 lines for staff 1, 5 lines for staff 2),
+    // excluding short ledger lines.
+    let mut staff_line_ys: Vec<f64> = svg
+        .lines()
+        .filter(|l| l.contains("<line ") && l.contains(r##"stroke="#555555""##) && l.contains(r#"stroke-width="0.8""#))
+        .filter_map(|l| {
+            let x1_p = l.find("x1=\"")? + 4;
+            let x1_e = l[x1_p..].find('"')? + x1_p;
+            let x2_p = l.find("x2=\"")? + 4;
+            let x2_e = l[x2_p..].find('"')? + x2_p;
+            let x1: f64 = l[x1_p..x1_e].parse().ok()?;
+            let x2: f64 = l[x2_p..x2_e].parse().ok()?;
+            if (x2 - x1).abs() < 100.0 { return None; }
+            let y1_pos = l.find("y1=\"")? + 4;
+            let y1_end = l[y1_pos..].find('"')? + y1_pos;
+            l[y1_pos..y1_end].parse::<f64>().ok()
+        })
+        .collect();
+    staff_line_ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert!(staff_line_ys.len() >= 10, "expected 10 staff lines for 2 staves, got {}", staff_line_ys.len());
+    let staff1_bottom = staff_line_ys[4];
+    let staff2_top = staff_line_ys[5];
+    let staff2_bottom = staff_line_ys[9];
+
+    let y_of = |needle: &str| -> f64 {
+        let start = svg.find(needle).expect("text present");
+        let tail = &svg[..start];
+        let y_at = tail.rfind(" y=\"").expect("y attr") + 4;
+        let rest = &tail[y_at..];
+        rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    let upper_y = y_of(">Upper<");
+    let lower_y = y_of(">Lower<");
+
+    // D4 stem-down on staff 1 reaches staff1_bottom + 5 + 24 = staff1_bottom + 29.
+    // C4 stem-up on staff 2 reaches staff2_top - 10 - 24 = staff2_top - 34.
+    // Staff 1 lyric must sit cleanly between those two stem tips with no overlap!
+    let staff1_stem_bottom = staff1_bottom + 29.0;
+    let staff2_stem_top = staff2_top - 34.0;
+    assert!(
+        upper_y > staff1_stem_bottom + 8.0 && upper_y < staff2_stem_top - 8.0,
+        "staff 1 lyric ({upper_y}) must clear staff 1 down-stem ({staff1_stem_bottom}) and staff 2 up-stem ({staff2_stem_top})"
+    );
+    assert!(
+        lower_y > staff2_bottom,
+        "staff 2 lyric ({lower_y}) must sit below staff 2 bottom ({staff2_bottom})"
+    );
+}
+
+/// Two voices on the same staff at the same beat playing adjacent scale notes (a diatonic 2nd)
+/// must offset the lower voice horizontally to the right so noteheads don't overlap, whereas
+/// non-colliding intervals (like a 3rd) stay aligned at the same x.
+#[test]
+fn render_multi_voice_second_offsets_lower_notehead() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>2</divisions>
+        <key><fifths>0</fifths></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <staves>1</staves>
+        <clef number="1"><sign>G</sign><line>2</line></clef>
+      </attributes>
+      <!-- Voice 1: E4 whole -->
+      <note>
+        <pitch><step>E</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>whole</type><staff>1</staff>
+      </note>
+      <backup><duration>8</duration></backup>
+      <!-- Voice 2: D4 half (2nd below E4) + C4 half -->
+      <note>
+        <pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><voice>2</voice><type>half</type><stem>down</stem><staff>1</staff>
+      </note>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>2</voice><type>half</type><stem>down</stem><staff>1</staff>
+      </note>
+    </measure>
+    <measure number="2">
+      <!-- Non-colliding 3rd: E4 + C4 on beat 1 -->
+      <note>
+        <pitch><step>E</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>whole</type><staff>1</staff>
+      </note>
+      <backup><duration>8</duration></backup>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><voice>2</voice><type>whole</type><staff>1</staff>
+      </note>
+    </measure>
+  </part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+    let svg = scorelib::render_score_to_svg(&score, Some(700.0), None, false, 0);
+
+    // Extract (cx, cy) of all notehead ellipses in emission order:
+    // M1: [0]=E4 (voice 1), [1]=D4 (voice 2, beat 1), [2]=C4 (voice 2, beat 3)
+    // M2: [3]=E4 (voice 1), [4]=C4 (voice 2, beat 1)
+    let ellipses: Vec<(f64, f64)> = svg
+        .lines()
+        .filter(|l| l.contains("<ellipse "))
+        .filter_map(|l| {
+            let cx_p = l.find("cx=\"")? + 4;
+            let cx_e = l[cx_p..].find('"')? + cx_p;
+            let cy_p = l.find("cy=\"")? + 4;
+            let cy_e = l[cy_p..].find('"')? + cy_p;
+            Some((l[cx_p..cx_e].parse::<f64>().ok()?, l[cy_p..cy_e].parse::<f64>().ok()?))
+        })
+        .collect();
+    assert_eq!(ellipses.len(), 5, "expected 5 noteheads, got {:?}", ellipses);
+
+    let (e4_m1_x, e4_m1_y) = ellipses[0];
+    let (d4_m1_x, d4_m1_y) = ellipses[1];
+    assert!((d4_m1_y - e4_m1_y - 5.0).abs() < 0.5, "D4 should be 5px below E4");
+    assert!(
+        d4_m1_x - e4_m1_x >= 9.0 && d4_m1_x - e4_m1_x <= 12.0,
+        "D4 (2nd below E4) must be offset right by ~1 notehead width; got E4.x={e4_m1_x}, D4.x={d4_m1_x}"
+    );
+
+    let (e4_m2_x, _) = ellipses[3];
+    let (c4_m2_x, _) = ellipses[4];
+    assert!(
+        (c4_m2_x - e4_m2_x).abs() < 0.5,
+        "C4 (3rd below E4) should stay aligned at same x; got E4.x={e4_m2_x}, C4.x={c4_m2_x}"
+    );
+}

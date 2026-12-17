@@ -91,6 +91,7 @@ pub(super) fn render_instrument_name(
     part: &crate::model::Part,
     staff_y: f64,
     num_staves: usize,
+    staves_height: f64,
     is_first_system: bool,
     prefix_width: f64,
 ) {
@@ -147,9 +148,7 @@ pub(super) fn render_instrument_name(
     };
 
     // Vertical centre across all staves in the part
-    let total_staff_height = STAFF_HEIGHT
-        + (num_staves as f64 - 1.0) * (STAFF_HEIGHT + GRAND_STAFF_GAP);
-    let center_y = staff_y + total_staff_height / 2.0 + 4.5; // +4.5 for optical baseline offset
+    let center_y = staff_y + staves_height / 2.0 + 4.5; // +4.5 for optical baseline offset
 
     // Right-align cleanly just before the left barline / brace, matching engraved scores.
     let right_pad = if num_staves > 1 { 14.0 } else { 8.0 };

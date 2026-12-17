@@ -42,7 +42,7 @@ pub(super) const JIANPU_TIME_TO_NOTE_GAP: f64 = 8.0;
 // ── Note dimensions ─────────────────────────────────────────────────
 pub(super) const NOTEHEAD_RX: f64 = 5.5; // notehead ellipse x-radius
 pub(super) const NOTEHEAD_RY: f64 = 4.0; // notehead ellipse y-radius
-pub(super) const STEM_LENGTH: f64 = 30.0;
+pub(super) const STEM_LENGTH: f64 = 24.0;
 pub(super) const STEM_WIDTH: f64 = 1.2;
 pub(super) const BEAM_THICKNESS: f64 = 4.0;
 pub(super) const BARLINE_WIDTH: f64 = 1.0;

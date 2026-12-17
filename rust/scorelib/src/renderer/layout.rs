@@ -25,9 +25,14 @@ pub(super) struct PartStaffInfo {
     pub(super) num_staves: usize,
     /// 1-based staff numbers to draw (e.g. [2] for bass clef only). Empty means draw all 1..=num_staves.
     pub(super) staff_nums: Vec<usize>,
-    /// Lyric lines for this part's voices, drawn below its staves (staff mode only).
+    /// Y offset of each displayed staff relative to `y_offset` (one entry per `staff_nums`).
+    /// Gaps between staves expand automatically when an upper staff carries lyrics.
+    pub(super) staff_y_offsets: Vec<f64>,
+    /// Vertical span from top line of first staff to bottom line of last staff.
+    pub(super) staves_height: f64,
+    /// Lyric lines for this part's voices, drawn below their respective staves.
     pub(super) lyric_plan: PartLyricPlan,
-    /// Vertical space this part's lyric block adds below its staves.
+    /// Vertical space the bottom staff's lyric block adds below the last staff.
     pub(super) lyric_extra: f64,
 }
 
@@ -74,6 +79,26 @@ pub(super) fn max_below_dir_count(part: &Part, measure_idxs: &[usize]) -> usize 
         })
         .max()
         .unwrap_or(0)
+}
+
+/// Look up the active clef for `staff_num` (1-based) and transpose octave in `part` at `up_to_mi`.
+fn active_clef_and_transpose(part: &Part, staff_num: usize, up_to_mi: usize) -> (Option<Clef>, i32) {
+    let mut clef: Option<Clef> = None;
+    let mut transpose_octave = 0i32;
+    let end = (up_to_mi + 1).min(part.measures.len());
+    for m in &part.measures[..end] {
+        if let Some(ref attrs) = m.attributes {
+            for c in &attrs.clefs {
+                if c.number as usize == staff_num || (staff_num == 1 && c.number == 0) {
+                    clef = Some(c.clone());
+                }
+            }
+            if let Some(ref t) = attrs.transpose {
+                transpose_octave = t.octave_change.unwrap_or(0);
+            }
+        }
+    }
+    (clef, transpose_octave)
 }
 
 /// Detect the number of staves in a part.
@@ -616,19 +641,67 @@ pub(super) fn compute_layout_with_staff_filter(
         for (i, (pidx, staff_nums)) in parts_with_staves.iter().enumerate() {
             let num_staves = staff_nums.len();
 
-            // Both staff and jianpu modes: each part reserves its own lyric block below its staves,
-            // sized to the lines its voices actually use on the selected staves in this system.
+            // Both staff and jianpu modes: each staff reserves space for its own lyric block
+            // directly below that staff (between staves for upper staves of a grand staff, and
+            // below the bottom staff for the last staff).
             let part = &score.parts[*pidx];
             let lyric_plan = plan_part_lyrics(part, staff_nums, &system_measure_idxs, divisions_per_part[*pidx]);
+
+            let mut staff_y_offsets = Vec::with_capacity(num_staves);
+            let mut staff_rel_y = 0.0;
+            for (display_idx, &staff_num) in staff_nums.iter().enumerate() {
+                staff_y_offsets.push(staff_rel_y);
+                if display_idx + 1 < num_staves {
+                    let lines = lyric_plan.staff_lines(staff_num as i32);
+                    let gap = if lines > 0 {
+                        let next_staff_num = staff_nums[display_idx + 1];
+                        let (max_below_upper, max_above_lower) = if use_jianpu {
+                            (0.0f64, 0.0f64)
+                        } else {
+                            let mut below_upper = 0.0f64;
+                            let mut above_lower = 0.0f64;
+                            for &mi in &system_measure_idxs {
+                                if mi >= part.measures.len() { continue; }
+                                let measure = &part.measures[mi];
+                                let (clef_u, tr_u) = active_clef_and_transpose(part, staff_num, mi);
+                                let (clef_l, tr_l) = active_clef_and_transpose(part, next_staff_num, mi);
+                                let lowest_u = measure_lowest_note_y(
+                                    measure, 0.0, clef_u.as_ref(), tr_u, Some(staff_num as i32),
+                                );
+                                let highest_l = measure_highest_note_y(
+                                    measure, 0.0, clef_l.as_ref(), tr_l, Some(next_staff_num as i32),
+                                );
+                                below_upper = below_upper.max((lowest_u - STAFF_HEIGHT).max(0.0));
+                                above_lower = above_lower.max((-highest_l).max(0.0));
+                            }
+                            (below_upper, above_lower)
+                        };
+                        let top_to_first_center = (max_below_upper + LYRICS_PAD_BELOW)
+                            .max(LYRICS_MIN_Y_BELOW_STAFF - STAFF_HEIGHT);
+                        let needed = top_to_first_center
+                            + (lines.saturating_sub(1) as f64) * lyric_plan.line_height
+                            + 16.0
+                            + max_above_lower;
+                        GRAND_STAFF_GAP.max(needed)
+                    } else {
+                        GRAND_STAFF_GAP
+                    };
+                    staff_rel_y += STAFF_HEIGHT + gap;
+                }
+            }
+            let staves_height = staff_y_offsets.last().copied().unwrap_or(0.0) + STAFF_HEIGHT;
+
+            let bottom_staff_num = staff_nums.last().copied().unwrap_or(1) as i32;
+            let bottom_lines = lyric_plan.staff_lines(bottom_staff_num);
             let below = max_below_dir_count(part, &system_measure_idxs);
-            let dir_extra = if lyric_plan.total_lines > 0 && below > 0 {
+            let dir_extra = if bottom_lines > 0 && below > 0 {
                 DIRECTION_WORDS_HEIGHT + (below as f64 - 1.0) * DIRECTION_WORDS_LINE_HEIGHT
             } else {
                 0.0
             };
-            let lyric_extra = if lyric_plan.total_lines > 0 {
+            let lyric_extra = if bottom_lines > 0 {
                 LYRICS_MIN_Y_BELOW_STAFF - STAFF_HEIGHT
-                    + lyric_plan.total_lines as f64 * lyric_plan.line_height
+                    + bottom_lines as f64 * lyric_plan.line_height
                     + dir_extra
             } else {
                 0.0
@@ -639,13 +712,13 @@ pub(super) fn compute_layout_with_staff_filter(
                 y_offset,
                 num_staves,
                 staff_nums: staff_nums.clone(),
+                staff_y_offsets,
+                staves_height,
                 lyric_plan,
                 lyric_extra,
             });
 
-            let part_height = STAFF_HEIGHT
-                + (num_staves as f64 - 1.0) * (STAFF_HEIGHT + GRAND_STAFF_GAP)
-                + lyric_extra;
+            let part_height = staves_height + lyric_extra;
             y_offset += part_height;
 
             if i < parts_with_staves.len() - 1 {

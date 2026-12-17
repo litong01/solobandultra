@@ -6,7 +6,8 @@
 
 use crate::model::*;
 use super::svg_builder::SvgBuilder;
-use super::beat_map::{pitch_to_staff_y, note_x_positions_from_beat_map};
+use super::beat_map::pitch_to_staff_y;
+use super::notes::compute_note_x_positions_with_collision_offsets;
 
 const TIE_COLOR: &str = "#1a1a1a";
 const TIE_NOTEHEAD_Y_OFFSET: f64 = 3.0;
@@ -51,7 +52,9 @@ pub(super) fn collect_and_render_ties_for_measure(
         return;
     }
 
-    let note_positions = note_x_positions_from_beat_map(&measure.notes, divisions, beat_x_map);
+    let (note_positions, _) = compute_note_x_positions_with_collision_offsets(
+        measure, staff_y, clef, divisions, transpose_octave, staff_filter, beat_x_map,
+    );
 
     for (i, note) in measure.notes.iter().enumerate() {
         if let Some(sf) = staff_filter {

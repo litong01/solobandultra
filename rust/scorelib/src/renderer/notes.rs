@@ -15,6 +15,162 @@ const GRACE_STEM_LENGTH: f64 = STEM_LENGTH * GRACE_SCALE;
 const GRACE_STEM_WIDTH: f64 = STEM_WIDTH * 0.85;
 const GRACE_FLAG_GLYPH_SCALE: f64 = FLAG_GLYPH_SCALE * GRACE_SCALE;
 
+/// Horizontal offset (in SVG units) applied to colliding noteheads (diatonic seconds
+/// or incompatible unisons at the same beat) so adjacent tilted noteheads kiss cleanly
+/// without a gap (matching MuseScore).
+const SECOND_COLLISION_OFFSET_X: f64 = NOTEHEAD_RX * 2.0 - 1.5;
+
+/// Compute `(notehead_xs, stem_xs)` for all notes in `measure`, starting from the beat map
+/// and applying standard engraving horizontal offsets when simultaneous notes on the same
+/// staff are a diatonic second apart (5.0 px vertical distance) or share a unison with
+/// incompatible notehead shapes (e.g. whole note + half/filled note):
+///
+/// - **Different voices**: the lower-pitched voice shifts right by `SECOND_COLLISION_OFFSET_X`
+///   (both its notehead and its stem move together).
+/// - **Same-voice chords**: the displaced note of a second shifts to the opposite side of the
+///   stem while the stem remains at the chord's anchor column.
+pub(super) fn compute_note_x_positions_with_collision_offsets(
+    measure: &Measure,
+    staff_y: f64,
+    clef: Option<&Clef>,
+    divisions: i32,
+    transpose_octave: i32,
+    staff_filter: Option<i32>,
+    beat_x_map: &[(f64, f64)],
+) -> (Vec<f64>, Vec<f64>) {
+    let base_positions = note_x_positions_from_beat_map(&measure.notes, divisions, beat_x_map);
+    let mut notehead_xs = base_positions.clone();
+    let mut stem_xs = base_positions.clone();
+
+    if measure.notes.is_empty() {
+        return (notehead_xs, stem_xs);
+    }
+
+    struct NoteEntry {
+        idx: usize,
+        voice: i32,
+        y: f64,
+        is_whole: bool,
+        is_filled: bool,
+        stem_up: bool,
+    }
+
+    // Group simultaneous pitched, non-grace, non-rest notes on this staff by beat bucket.
+    let mut buckets: std::collections::BTreeMap<i64, Vec<NoteEntry>> = std::collections::BTreeMap::new();
+    for (i, note) in measure.notes.iter().enumerate() {
+        if note.rest || note.grace { continue; }
+        if let Some(sf) = staff_filter {
+            if note.staff.unwrap_or(1) != sf { continue; }
+        }
+        let Some(ref pitch) = note.pitch else { continue; };
+        let y = staff_y + pitch_to_staff_y(pitch, clef, transpose_octave);
+        let is_whole = note.note_type.as_deref() == Some("whole");
+        let is_filled = is_filled_note(note.note_type.as_deref());
+        let stem_up = match note.stem.as_deref() {
+            Some("up") => true,
+            Some("down") => false,
+            _ => y >= staff_y + 20.0,
+        };
+        let beat_bucket = (base_positions[i] * 2.0).round() as i64;
+        buckets.entry(beat_bucket).or_default().push(NoteEntry {
+            idx: i,
+            voice: note.voice.unwrap_or(1),
+            y,
+            is_whole,
+            is_filled,
+            stem_up,
+        });
+    }
+
+    for entries in buckets.values() {
+        if entries.len() < 2 { continue; }
+
+        // Group notes at this beat by voice.
+        let mut by_voice: std::collections::BTreeMap<i32, Vec<&NoteEntry>> = std::collections::BTreeMap::new();
+        for e in entries {
+            by_voice.entry(e.voice).or_default().push(e);
+        }
+
+        // 1. Within-voice chord seconds (only shifts notehead_xs, keeps stem_xs on the column).
+        for v_notes in by_voice.values() {
+            if v_notes.len() < 2 { continue; }
+            let stem_up = v_notes[0].stem_up;
+            let mut sorted = v_notes.clone();
+            if stem_up {
+                // Up-stem: walk bottom-to-top (largest y to smallest y); upper note of a 2nd shifts right.
+                sorted.sort_by(|a, b| b.y.partial_cmp(&a.y).unwrap_or(std::cmp::Ordering::Equal));
+                let mut prev_shifted = false;
+                for w in sorted.windows(2) {
+                    let diff = (w[0].y - w[1].y).abs();
+                    if diff > 1.5 && diff <= 6.5 && !prev_shifted {
+                        notehead_xs[w[1].idx] += SECOND_COLLISION_OFFSET_X;
+                        prev_shifted = true;
+                    } else {
+                        prev_shifted = false;
+                    }
+                }
+            } else {
+                // Down-stem: walk top-to-bottom (smallest y to largest y); lower note of a 2nd shifts left.
+                sorted.sort_by(|a, b| a.y.partial_cmp(&b.y).unwrap_or(std::cmp::Ordering::Equal));
+                let mut prev_shifted = false;
+                for w in sorted.windows(2) {
+                    let diff = (w[1].y - w[0].y).abs();
+                    if diff > 1.5 && diff <= 6.5 && !prev_shifted {
+                        notehead_xs[w[1].idx] -= SECOND_COLLISION_OFFSET_X;
+                        prev_shifted = true;
+                    } else {
+                        prev_shifted = false;
+                    }
+                }
+            }
+        }
+
+        // 2. Cross-voice collisions (seconds & incompatible unisons).
+        if by_voice.len() >= 2 {
+            // Order voices from highest pitch (smallest mean y) to lowest pitch; tie-break by voice number.
+            let mut voice_groups: Vec<(i32, f64, Vec<&NoteEntry>)> = by_voice
+                .into_iter()
+                .map(|(v, ns)| {
+                    let mean_y = ns.iter().map(|n| n.y).sum::<f64>() / ns.len() as f64;
+                    (v, mean_y, ns)
+                })
+                .collect();
+            voice_groups.sort_by(|a, b| {
+                a.1.partial_cmp(&b.1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+
+            let mut unshifted_notes: Vec<&NoteEntry> = Vec::new();
+            for (gi, (_, _, ns)) in voice_groups.iter().enumerate() {
+                if gi == 0 {
+                    unshifted_notes.extend(ns.iter().copied());
+                    continue;
+                }
+                let collides = ns.iter().any(|n| {
+                    unshifted_notes.iter().any(|u| {
+                        let dy = (n.y - u.y).abs();
+                        let is_second = dy >= 3.5 && dy <= 6.5;
+                        let is_incompatible_unison =
+                            dy < 1.5 && (n.is_whole != u.is_whole || n.is_filled != u.is_filled);
+                        is_second || is_incompatible_unison
+                    })
+                });
+                if collides {
+                    for n in ns {
+                        notehead_xs[n.idx] += SECOND_COLLISION_OFFSET_X;
+                        stem_xs[n.idx] += SECOND_COLLISION_OFFSET_X;
+                    }
+                } else {
+                    unshifted_notes.extend(ns.iter().copied());
+                }
+            }
+        }
+    }
+
+    (notehead_xs, stem_xs)
+}
+
 pub(super) fn render_notes(
     svg: &mut SvgBuilder,
     measure: &Measure,
@@ -31,7 +187,10 @@ pub(super) fn render_notes(
         return;
     }
 
-    let note_positions = note_x_positions_from_beat_map(&measure.notes, divisions, beat_x_map);
+    let base_positions = note_x_positions_from_beat_map(&measure.notes, divisions, beat_x_map);
+    let (note_positions, stem_positions) = compute_note_x_positions_with_collision_offsets(
+        measure, staff_y, clef, divisions, transpose_octave, staff_filter, beat_x_map,
+    );
     let measure_center_x = measure_x + measure_w / 2.0;
 
     let staff_note_count = measure.notes.iter().filter(|n| {
@@ -94,7 +253,8 @@ pub(super) fn render_notes(
             }
 
             if let Some(ref acc) = note.accidental {
-                render_accidental(svg, nx - NOTEHEAD_RX - 4.0, note_y, acc);
+                let acc_anchor_x = nx.min(base_positions[i]);
+                render_accidental(svg, acc_anchor_x - NOTEHEAD_RX - 4.0, note_y, acc);
             }
 
             // Draw stem only for principal notes (not chord notes).
@@ -143,12 +303,13 @@ pub(super) fn render_notes(
                     };
                     let stem_len = STEM_LENGTH + stem_extra;
 
+                    let stem_nx = stem_positions[i];
                     let (sx, sy1, sy2) = if stem_up {
                         // Stem goes up: start from bottommost note, end above topmost
-                        (nx + NOTEHEAD_RX - 1.0, max_y, min_y - stem_len)
+                        (stem_nx + NOTEHEAD_RX - 1.0, max_y, min_y - stem_len)
                     } else {
                         // Stem goes down: start from topmost note, end below bottommost
-                        (nx - NOTEHEAD_RX + 1.0, min_y, max_y + stem_len)
+                        (stem_nx - NOTEHEAD_RX + 1.0, min_y, max_y + stem_len)
                     };
                     svg.line(sx, sy1, sx, sy2, NOTE_COLOR, STEM_WIDTH);
 
@@ -161,7 +322,7 @@ pub(super) fn render_notes(
     }
 
     for group in &beam_groups {
-        render_beam_group(svg, measure, &note_positions, staff_y, clef, transpose_octave, group);
+        render_beam_group(svg, measure, &stem_positions, staff_y, clef, transpose_octave, group);
     }
 
     let tuplet_groups = find_tuplet_groups(measure, staff_filter);
@@ -169,7 +330,7 @@ pub(super) fn render_notes(
         render_tuplet_group(
             svg,
             measure,
-            &note_positions,
+            &stem_positions,
             staff_y,
             clef,
             transpose_octave,

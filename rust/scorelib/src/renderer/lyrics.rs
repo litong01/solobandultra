@@ -223,6 +223,7 @@ pub(super) fn measure_lowest_note_y(
 
     let mut lowest = staff_y + STAFF_HEIGHT;
     for note in &measure.notes {
+        if note.rest || note.grace { continue; }
         if let Some(sf) = staff_filter {
             if note.staff.unwrap_or(1) != sf { continue; }
         }
@@ -230,13 +231,58 @@ pub(super) fn measure_lowest_note_y(
             let note_y = staff_y + pitch_to_staff_y(pitch, clef, transpose_octave);
             let bottom = note_y + NOTEHEAD_RY;
             if bottom > lowest { lowest = bottom; }
-            if note.stem.as_deref() == Some("down") {
-                let stem_bottom = note_y + STEM_LENGTH;
-                if stem_bottom > lowest { lowest = stem_bottom; }
+            let is_whole = note.note_type.as_deref() == Some("whole");
+            if !is_whole {
+                let stem_down = match note.stem.as_deref() {
+                    Some("down") => true,
+                    Some("up") => false,
+                    _ => note_y < staff_y + 20.0,
+                };
+                if stem_down {
+                    let stem_bottom = note_y + STEM_LENGTH;
+                    if stem_bottom > lowest { lowest = stem_bottom; }
+                }
             }
         }
     }
     lowest
+}
+
+/// Compute the highest (minimum) y-coordinate of rendered notes/stems in a measure.
+pub(super) fn measure_highest_note_y(
+    measure: &Measure,
+    staff_y: f64,
+    clef: Option<&Clef>,
+    transpose_octave: i32,
+    staff_filter: Option<i32>,
+) -> f64 {
+    use super::beat_map::pitch_to_staff_y;
+
+    let mut highest = staff_y;
+    for note in &measure.notes {
+        if note.rest || note.grace { continue; }
+        if let Some(sf) = staff_filter {
+            if note.staff.unwrap_or(1) != sf { continue; }
+        }
+        if let Some(ref pitch) = note.pitch {
+            let note_y = staff_y + pitch_to_staff_y(pitch, clef, transpose_octave);
+            let top = note_y - NOTEHEAD_RY;
+            if top < highest { highest = top; }
+            let is_whole = note.note_type.as_deref() == Some("whole");
+            if !is_whole {
+                let stem_up = match note.stem.as_deref() {
+                    Some("up") => true,
+                    Some("down") => false,
+                    _ => note_y >= staff_y + 20.0,
+                };
+                if stem_up {
+                    let stem_top = note_y - STEM_LENGTH;
+                    if stem_top < highest { highest = stem_top; }
+                }
+            }
+        }
+    }
+    highest
 }
 
 /// Lyric lines for one part (one singer block) within one system.
@@ -248,14 +294,20 @@ pub(super) fn measure_lowest_note_y(
 /// so shared words are printed once, as in printed hymnals.
 #[derive(Clone, Debug, Default)]
 pub(super) struct PartLyricPlan {
-    /// ((staff, voice), verse_number) -> dense 0-based line index within the block.
+    /// ((staff, voice), verse_number) -> dense 0-based line index within that staff's lyric block.
     pub(super) lane_verse_line: std::collections::HashMap<((i32, i32), i32), usize>,
+    /// Number of lyric lines belonging to each 1-based staff number.
+    pub(super) staff_total_lines: std::collections::HashMap<i32, usize>,
     /// Lyrics not printed because an earlier voice already prints them: (measure_idx, note_idx, lyric_idx).
     pub(super) skipped: std::collections::HashSet<(usize, usize, usize)>,
-    /// Total lyric lines the block needs. Zero means the part has no lyrics in this system.
-    pub(super) total_lines: usize,
     /// Vertical distance between lyric lines for this part.
     pub(super) line_height: f64,
+}
+
+impl PartLyricPlan {
+    pub(super) fn staff_lines(&self, staff_num: i32) -> usize {
+        self.staff_total_lines.get(&staff_num).copied().unwrap_or(0)
+    }
 }
 
 /// Plan the lyric lines for one part across the given measures (indices into `part.measures`),
@@ -332,20 +384,21 @@ pub(super) fn plan_part_lyrics(
     }
 
     let mut lane_verse_line: HashMap<((i32, i32), i32), usize> = HashMap::new();
-    let mut next_line = 0usize;
+    let mut staff_total_lines: HashMap<i32, usize> = HashMap::new();
     for lane in &lanes {
         if let Some(verses) = lane_verses.get(lane) {
+            let staff_next = staff_total_lines.entry(lane.0).or_insert(0);
             for &verse_num in verses {
-                lane_verse_line.insert((*lane, verse_num), next_line);
-                next_line += 1;
+                lane_verse_line.insert((*lane, verse_num), *staff_next);
+                *staff_next += 1;
             }
         }
     }
 
     PartLyricPlan {
         lane_verse_line,
+        staff_total_lines,
         skipped,
-        total_lines: next_line,
         line_height: if any_cjk { LYRICS_LINE_HEIGHT_CJK } else { LYRICS_LINE_HEIGHT },
     }
 }
