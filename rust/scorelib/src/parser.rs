@@ -39,7 +39,137 @@ pub fn parse_musicxml(xml: &str) -> Result<Score, String> {
         }
     }
 
+    validate_and_normalize(&mut score)?;
     Ok(score)
+}
+
+/// Validate a parsed score and clamp malformed values into safe ranges.
+///
+/// Rejects unplayable scores (no parts or no measures). Otherwise normalizes
+/// out-of-range or degenerate values (zero/negative divisions or time-signature
+/// denominators, extreme tempos/staves/repeat counts, NaN/Inf floats, invalid
+/// tuplets) so downstream rendering, unrolling, and MIDI generation can rely on
+/// clean invariants without crashing on quirky MusicXML exports.
+fn validate_and_normalize(score: &mut Score) -> Result<(), String> {
+    const MAX_STAVES: i32 = 8;
+    const MAX_DIVISIONS: i32 = 100_000;
+    const MAX_REPEAT_TIMES: i32 = 20;
+
+    if score.parts.is_empty() {
+        return Err("MusicXML score contains no parts".to_string());
+    }
+
+    // Drop stray <score-part> entries from <part-list> that have no <part> body.
+    score.parts.retain(|p| !p.measures.is_empty());
+    if score.parts.is_empty() {
+        return Err("MusicXML score contains no measures".to_string());
+    }
+
+    for part in &mut score.parts {
+        if let Some(p) = part.midi_program {
+            part.midi_program = Some(p.clamp(0, 128));
+        }
+        if let Some(ch) = part.midi_channel {
+            part.midi_channel = Some(ch.clamp(0, 16));
+        }
+
+        for measure in &mut part.measures {
+            if let Some(w) = measure.width {
+                if !w.is_finite() || w <= 0.0 {
+                    measure.width = None;
+                }
+            }
+
+            if let Some(ref mut attrs) = measure.attributes {
+                if let Some(d) = attrs.divisions {
+                    attrs.divisions = Some(d.clamp(1, MAX_DIVISIONS));
+                }
+                if let Some(s) = attrs.staves {
+                    attrs.staves = Some(s.clamp(1, MAX_STAVES));
+                }
+                if let Some(ref mut key) = attrs.key {
+                    key.fifths = key.fifths.clamp(-7, 7);
+                }
+                if let Some(ref mut ts) = attrs.time {
+                    ts.beats = ts.beats.clamp(1, 64);
+                    if ts.beat_type <= 0 || ts.beat_type > 64 {
+                        ts.beat_type = 4;
+                    }
+                }
+                for clef in &mut attrs.clefs {
+                    clef.number = clef.number.clamp(1, MAX_STAVES);
+                    clef.line = clef.line.clamp(1, 5);
+                }
+            }
+
+            for note in &mut measure.notes {
+                if note.duration < 0 {
+                    note.duration = 0;
+                }
+                if let Some(s) = note.staff {
+                    note.staff = Some(s.clamp(1, MAX_STAVES));
+                }
+                if let Some(v) = note.voice {
+                    if v < 1 {
+                        note.voice = Some(1);
+                    }
+                }
+                if let Some(o) = note.onset {
+                    if o < 0 {
+                        note.onset = Some(0);
+                    }
+                }
+                if let Some(x) = note.default_x {
+                    if !x.is_finite() {
+                        note.default_x = None;
+                    }
+                }
+                if let Some(y) = note.default_y {
+                    if !y.is_finite() {
+                        note.default_y = None;
+                    }
+                }
+                if let Some(ref mut pitch) = note.pitch {
+                    pitch.octave = pitch.octave.clamp(-1, 9);
+                    if let Some(a) = pitch.alter {
+                        pitch.alter = if a.is_finite() {
+                            Some(a.clamp(-2.0, 2.0))
+                        } else {
+                            None
+                        };
+                    }
+                }
+                if let Some(ref tm) = note.time_modification {
+                    if tm.actual_notes <= 0 || tm.normal_notes <= 0 {
+                        note.time_modification = None;
+                    }
+                }
+            }
+
+            for dir in &mut measure.directions {
+                if let Some(t) = dir.sound_tempo {
+                    dir.sound_tempo = if t.is_finite() && t > 0.0 {
+                        Some(t.clamp(10.0, 600.0))
+                    } else {
+                        None
+                    };
+                }
+                if let Some(ref mut m) = dir.metronome {
+                    m.per_minute = m.per_minute.clamp(10, 600);
+                }
+            }
+
+            for bl in &mut measure.barlines {
+                if let Some(ref mut rep) = bl.repeat {
+                    if let Some(times) = rep.times {
+                        rep.times = Some(times.clamp(1, MAX_REPEAT_TIMES));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
 
 // ─── Work ────────────────────────────────────────────────────────────
@@ -959,4 +1089,103 @@ fn parse_i32(node: &Node) -> Option<i32> {
 
 fn parse_f64(node: &Node) -> Option<f64> {
     node.text()?.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_score_with_no_parts() {
+        let xml = r#"<?xml version="1.0"?><score-partwise version="3.1"></score-partwise>"#;
+        let err = parse_musicxml(xml).unwrap_err();
+        assert!(err.contains("no parts"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn rejects_score_with_no_measures() {
+        let xml = r#"<?xml version="1.0"?>
+        <score-partwise version="3.1">
+          <part-list><score-part id="P1"><part-name>Test</part-name></score-part></part-list>
+          <part id="P1"></part>
+        </score-partwise>"#;
+        let err = parse_musicxml(xml).unwrap_err();
+        assert!(err.contains("no measures"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn drops_empty_part_when_another_part_has_measures() {
+        let xml = r#"<?xml version="1.0"?>
+        <score-partwise version="3.1">
+          <part-list>
+            <score-part id="P1"><part-name>Ghost</part-name></score-part>
+            <score-part id="P2"><part-name>Real</part-name></score-part>
+          </part-list>
+          <part id="P2">
+            <measure number="1">
+              <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>
+            </measure>
+          </part>
+        </score-partwise>"#;
+        let score = parse_musicxml(xml).expect("valid part should survive");
+        assert_eq!(score.parts.len(), 1);
+        assert_eq!(score.parts[0].id, "P2");
+    }
+
+    #[test]
+    fn normalizes_malformed_musical_values() {
+        let xml = r#"<?xml version="1.0"?>
+        <score-partwise version="3.1">
+          <part-list><score-part id="P1"><part-name>Quirky</part-name></score-part></part-list>
+          <part id="P1">
+            <measure number="1" width="-10">
+              <attributes>
+                <divisions>0</divisions>
+                <key><fifths>42</fifths></key>
+                <time><beats>0</beats><beat-type>999</beat-type></time>
+                <staves>99</staves>
+                <clef number="99"><sign>G</sign><line>9</line></clef>
+              </attributes>
+              <direction><sound tempo="-50"/></direction>
+              <note>
+                <pitch><step>C</step><alter>9</alter><octave>99</octave></pitch>
+                <duration>-4</duration>
+                <voice>0</voice>
+                <staff>99</staff>
+                <time-modification><actual-notes>0</actual-notes><normal-notes>2</normal-notes></time-modification>
+              </note>
+              <barline location="right"><repeat direction="backward" times="99999"/></barline>
+            </measure>
+          </part>
+        </score-partwise>"#;
+
+        let score = parse_musicxml(xml).expect("malformed values should be normalized");
+        let m = &score.parts[0].measures[0];
+        assert_eq!(m.width, None);
+
+        let attrs = m.attributes.as_ref().unwrap();
+        assert_eq!(attrs.divisions, Some(1));
+        assert_eq!(attrs.staves, Some(8));
+        assert_eq!(attrs.key.as_ref().unwrap().fifths, 7);
+        let ts = attrs.time.as_ref().unwrap();
+        assert_eq!(ts.beats, 1);
+        assert_eq!(ts.beat_type, 4);
+        assert_eq!(attrs.clefs[0].number, 8);
+        assert_eq!(attrs.clefs[0].line, 5);
+
+        assert_eq!(m.directions[0].sound_tempo, None);
+
+        let note = &m.notes[0];
+        assert_eq!(note.duration, 0);
+        assert_eq!(note.voice, Some(1));
+        assert_eq!(note.staff, Some(8));
+        assert!(note.time_modification.is_none());
+        let pitch = note.pitch.as_ref().unwrap();
+        assert_eq!(pitch.octave, 9);
+        assert_eq!(pitch.alter, Some(2.0));
+
+        let rep = m.barlines[0].repeat.as_ref().unwrap();
+        assert_eq!(rep.times, Some(20));
+    }
 }

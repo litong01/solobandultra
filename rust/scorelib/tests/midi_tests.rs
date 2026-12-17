@@ -409,6 +409,112 @@ fn midi_dichterliebe_global_tracks_and_filter() {
     );
 }
 
+/// Number of MTrk tracks in an SMF header (tempo track included).
+fn smf_track_count(midi: &[u8]) -> u16 {
+    u16::from_be_bytes([midi[10], midi[11]])
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+#[test]
+fn midi_staves_select_melody_lines() {
+    use scorelib::discover_global_tracks;
+
+    // brahms-lullaby: staff 1 = Voice, staff 2 = Piano treble, staff 3 = Piano bass.
+    let score = parse_file("../../sheetmusic/brahms-lullaby.musicxml").unwrap();
+    let base = MidiOptions { include_metronome: false, ..MidiOptions::default() };
+    let generate = |opts: MidiOptions| {
+        let midi = generate_midi_from_score(&score, &opts);
+        assert_eq!(&midi[0..4], b"MThd");
+        midi
+    };
+
+    // Tempo track + one melody track per selected staff.
+    assert_eq!(smf_track_count(&generate(MidiOptions { staves: Some(vec![1]), ..base.clone() })), 2);
+    assert_eq!(smf_track_count(&generate(MidiOptions { staves: Some(vec![2, 3]), ..base.clone() })), 3);
+    assert_eq!(smf_track_count(&generate(MidiOptions { staves: None, ..base.clone() })), 4);
+
+    // Unknown staff numbers fall back to staff 1, like the renderer does.
+    assert_eq!(smf_track_count(&generate(MidiOptions { staves: Some(vec![9]), ..base.clone() })), 2);
+
+    // Track numbers count within the selected staves: with only staff 3 selected,
+    // track 1 is its first voice, and track 2 does not exist.
+    let global = discover_global_tracks(&score);
+    let bass_voices = global.iter().filter(|t| t.part_idx == 1 && t.staff == 2).count() as i32;
+    assert!(bass_voices >= 1, "piano bass staff should have a voice");
+    assert_eq!(
+        smf_track_count(&generate(MidiOptions {
+            staves: Some(vec![3]),
+            melody_tracks: Some(vec![1]),
+            ..base.clone()
+        })),
+        2,
+        "track 1 within staff 3 should play"
+    );
+    assert_eq!(
+        smf_track_count(&generate(MidiOptions {
+            staves: Some(vec![3]),
+            melody_tracks: Some(vec![bass_voices + 1]),
+            ..base.clone()
+        })),
+        1,
+        "a track number beyond the selected staves' voices should play nothing"
+    );
+
+    // Staves 1 and 3 together: track 1 = Voice, track 2 = Piano bass (not Piano treble).
+    let bass_track = generate(MidiOptions {
+        staves: Some(vec![1, 3]),
+        melody_tracks: Some(vec![2]),
+        ..base.clone()
+    });
+    assert!(contains_bytes(&bass_track, b"Piano Bass"), "track 2 of staves 1,3 should be the piano bass line");
+    assert!(!contains_bytes(&bass_track, b"Piano Treble"));
+}
+
+#[test]
+fn midi_skips_empty_staff_even_when_unfiltered() {
+    use scorelib::{parse_musicxml, render_score_to_svg};
+
+    // Staff 1 has a note; staff 2 is declared via <staves>2</staves> and a clef,
+    // but has no pitched notes at all. Unfiltered MIDI should omit the empty track.
+    let xml = r#"<?xml version="1.0"?>
+    <score-partwise version="3.1">
+      <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes>
+            <divisions>1</divisions>
+            <time><beats>4</beats><beat-type>4</beat-type></time>
+            <staves>2</staves>
+            <clef number="1"><sign>G</sign><line>2</line></clef>
+            <clef number="2"><sign>F</sign><line>4</line></clef>
+          </attributes>
+          <note>
+            <pitch><step>C</step><octave>4</octave></pitch>
+            <duration>4</duration>
+            <voice>1</voice>
+            <staff>1</staff>
+          </note>
+        </measure>
+      </part>
+    </score-partwise>"#;
+
+    let score = parse_musicxml(xml).expect("parse should succeed");
+    let midi = generate_midi_from_score(
+        &score,
+        &MidiOptions { include_metronome: false, ..MidiOptions::default() },
+    );
+    assert_eq!(&midi[0..4], b"MThd");
+    // Tempo track + staff 1 only (empty staff 2 is skipped).
+    assert_eq!(smf_track_count(&midi), 2);
+
+    // Rendering the same score should also succeed without panicking.
+    let svg = render_score_to_svg(&score, Some(800.0), None, false, 0);
+    assert!(svg.contains("<svg"));
+}
+
 #[test]
 fn midi_chopin_with_inferred_accompaniment() {
     // Chopin has NO explicit <harmony> elements — chords must be inferred

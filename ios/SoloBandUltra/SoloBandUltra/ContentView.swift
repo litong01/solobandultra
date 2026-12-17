@@ -579,7 +579,6 @@ struct SettingsSheet: View {
     @State private var scoreRenderingMode: String = "staff"
     @State private var staffStavesOption: String = "all"
     @State private var staffStavesList: String = ""
-    @State private var jianpuStaffNumber: String = "1"
     @State private var selectedLanguageCode: String = ""
     @State private var showLockedAlert: Bool = false
 
@@ -980,7 +979,6 @@ struct SettingsSheet: View {
         scoreRenderingMode = midiSettings.scoreRenderingMode
         staffStavesOption = midiSettings.staffStavesOption
         staffStavesList = midiSettings.staffStavesList
-        jianpuStaffNumber = midiSettings.jianpuStaffNumber
         selectedLanguageCode = appLanguage.preferredCode
     }
 
@@ -1005,7 +1003,6 @@ struct SettingsSheet: View {
         midiSettings.scoreRenderingMode = scoreRenderingMode
         midiSettings.staffStavesOption = staffStavesOption
         midiSettings.staffStavesList = staffStavesList
-        midiSettings.jianpuStaffNumber = jianpuStaffNumber
         appLanguage.preferredCode = selectedLanguageCode
         midiSettings.saveToDisk()
         isPresented = false

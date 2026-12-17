@@ -77,7 +77,7 @@ pub(super) fn max_below_dir_count(part: &Part, measure_idxs: &[usize]) -> usize 
 }
 
 /// Detect the number of staves in a part.
-pub(super) fn detect_staves(part: &Part) -> usize {
+pub fn detect_staves(part: &Part) -> usize {
     // Cap at 8 staves to prevent OOM from malformed input (e.g. negative
     // values wrapping to huge usize, or absurdly large stave counts).
     const MAX_STAVES: usize = 8;

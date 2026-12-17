@@ -103,6 +103,19 @@ enum class EnergyLevel(val key: String, val displayName: String) {
     Strong("strong", "Strong")
 }
 
+/**
+ * Staves chosen in Score Rendering: global 1-based staff numbers, sorted and unique.
+ * Returns null for "all" (or an empty custom list). Used for both the rendered score
+ * and the melody, so what you see is what you hear.
+ */
+private fun selectedStaves(staffStavesOption: String, staffStavesList: String): List<Int>? {
+    if (staffStavesOption == "all") return null
+    val list = staffStavesList.split(',').mapNotNull { seg ->
+        seg.filter { it.isDigit() }.takeIf { it.isNotEmpty() }?.toIntOrNull()
+    }.distinct().sorted()
+    return list.ifEmpty { null }
+}
+
 /** Build the JSON string expected by the Rust FFI layer. */
 private fun midiOptionsToJson(
     includeMelody: Boolean,
@@ -115,6 +128,8 @@ private fun midiOptionsToJson(
     transpose: Int,
     melodyTracksOption: String = "all",
     melodyTracksList: String = "",
+    staffStavesOption: String = "all",
+    staffStavesList: String = "",
 ): String = buildString {
     append("{")
     append("\"include_melody\":$includeMelody,")
@@ -132,6 +147,9 @@ private fun midiOptionsToJson(
         // Always send the key when custom: empty list means no melody lines
         // (not "all tracks").
         append(",\"melody_tracks\":\"${tracks.joinToString(",")}\"")
+    }
+    selectedStaves(staffStavesOption, staffStavesList)?.let { staves ->
+        append(",\"staves\":\"${staves.joinToString(",")}\"")
     }
     append("}")
 }
@@ -234,7 +252,8 @@ fun SheetMusicScreen(
     var transpose by rememberSaveable { mutableIntStateOf(prefs.getInt("transpose", 0)) }
     var showCursor by rememberSaveable { mutableStateOf(prefs.getBoolean("showCursor", true)) }
 
-    // Score rendering: staff vs jianpu; staff can be "all" or custom list (e.g. 1,3,4,6); jianpu single number.
+    // Score rendering: staff vs jianpu; staff can be "all" or custom list (e.g. 1,3,4,6).
+    // The staff selection applies to both modes and to the melody.
     var scoreRenderingMode by rememberSaveable {
         mutableStateOf(prefs.getString("scoreRenderingMode", "staff") ?: "staff")
     }
@@ -243,9 +262,6 @@ fun SheetMusicScreen(
     }
     var staffStavesList by rememberSaveable {
         mutableStateOf(prefs.getString("staffStavesList", "") ?: "")
-    }
-    var jianpuStaffNumber by rememberSaveable {
-        mutableStateOf(prefs.getString("jianpuStaffNumber", "1") ?: "1")
     }
 
     // Music source selection — external files don't survive restart, so fall back to bundled.
@@ -522,12 +538,12 @@ fun SheetMusicScreen(
     val optionsJson = remember(
         includeMelody, includePiano, includeBass,
         includeStrings, includeDrums, includeMetronome, energy, transpose,
-        melodyTracksOption, melodyTracksList
+        melodyTracksOption, melodyTracksList, staffStavesOption, staffStavesList
     ) {
         midiOptionsToJson(
             includeMelody, includePiano, includeBass,
             includeStrings, includeDrums, includeMetronome, energy, transpose,
-            melodyTracksOption, melodyTracksList
+            melodyTracksOption, melodyTracksList, staffStavesOption, staffStavesList
         )
     }
 
@@ -562,14 +578,8 @@ fun SheetMusicScreen(
 
         val extBytes = if (isExternal) externalFileData else null
 
-        val partsFilter = if (staffStavesOption == "all") {
-            null
-        } else {
-            val list = staffStavesList.split(',').mapNotNull { seg ->
-                seg.filter { it.isDigit() }.takeIf { it.isNotEmpty() }?.toIntOrNull()
-            }.distinct().sorted()
-            if (list.isEmpty()) null else list.joinToString(",")
-        }
+        // Same staff selection as the melody (see selectedStaves).
+        val partsFilter = selectedStaves(staffStavesOption, staffStavesList)?.joinToString(",")
 
         scope.launch {
             val currentOptionsJson = optionsJson
@@ -645,7 +655,7 @@ fun SheetMusicScreen(
     }
 
     // Re-render when screen width, selected file, transpose, score rendering, or bundles change
-    LaunchedEffect(screenWidthDp, selectedFileUrl, transpose, scoreRenderingMode, staffStavesOption, staffStavesList, jianpuStaffNumber, externalFileVersion, activeBundles) {
+    LaunchedEffect(screenWidthDp, selectedFileUrl, transpose, scoreRenderingMode, staffStavesOption, staffStavesList, externalFileVersion, activeBundles) {
         val filePath = when {
             selectedFileUrl.startsWith("external://") -> selectedFileUrl.removePrefix("external://")
             selectedFileUrl.startsWith("mbk://")      -> selectedFileUrl.substringAfterLast('/')
@@ -1080,9 +1090,8 @@ fun SheetMusicScreen(
                 initialScoreRenderingMode = scoreRenderingMode,
                 initialStaffStavesOption = staffStavesOption,
                 initialStaffStavesList = staffStavesList,
-                initialJianpuStaffNumber = jianpuStaffNumber,
                 initialSelectedLangTag = context.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE).getString("app_language", "") ?: "",
-                onDone = { src, file, mel, melTracksOpt, melTracksList, pia, bas, str, drm, met, fbk, spd, mute, rep, trans, cursor, rendMode, staffOpt, staffList, jianpuNum, selectedLangTag ->
+                onDone = { src, file, mel, melTracksOpt, melTracksList, pia, bas, str, drm, met, fbk, spd, mute, rep, trans, cursor, rendMode, staffOpt, staffList, selectedLangTag ->
                     selectedSourceId = src
                     selectedFileUrl = file
                     includeMelody = mel
@@ -1102,7 +1111,6 @@ fun SheetMusicScreen(
                     scoreRenderingMode = rendMode
                     staffStavesOption = staffOpt
                     staffStavesList = staffList
-                    jianpuStaffNumber = jianpuNum
                     showSettings = false
                     // Persist so settings survive full app restart
                     prefs.edit()
@@ -1123,7 +1131,6 @@ fun SheetMusicScreen(
                         .putString("scoreRenderingMode", rendMode)
                         .putString("staffStavesOption", staffOpt)
                         .putString("staffStavesList", staffList)
-                        .putString("jianpuStaffNumber", jianpuNum)
                         // External files don't survive restart — save bundled default instead
                         .putString("selectedSourceId", if (src == "external") "bundled" else src)
                         .putString("selectedFileUrl", if (src == "external") "file://sheetmusic/$DEFAULT_LANDING_FILE" else file)
@@ -1500,9 +1507,8 @@ private fun SettingsSheetContent(
     initialScoreRenderingMode: String,
     initialStaffStavesOption: String,
     initialStaffStavesList: String,
-    initialJianpuStaffNumber: String,
     initialSelectedLangTag: String,
-    onDone: (String, String, Boolean, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean, Double, Boolean, Int, Int, Boolean, String, String, String, String, String) -> Unit
+    onDone: (String, String, Boolean, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean, Double, Boolean, Int, Int, Boolean, String, String, String, String) -> Unit
 ) {
     // Local working copies (only applied when Apply is tapped)
     var selectedSourceId by remember { mutableStateOf(initialSelectedSourceId) }
@@ -1524,7 +1530,6 @@ private fun SettingsSheetContent(
     var scoreRenderingMode by remember { mutableStateOf(initialScoreRenderingMode) }
     var staffStavesOption by remember { mutableStateOf(initialStaffStavesOption) }
     var staffStavesList by remember { mutableStateOf(initialStaffStavesList) }
-    var jianpuStaffNumber by remember { mutableStateOf(initialJianpuStaffNumber) }
     var selectedLangTag by remember(initialSelectedLangTag) { mutableStateOf(initialSelectedLangTag) }
     var showLockedDialog by remember { mutableStateOf(false) }
 
@@ -1565,7 +1570,7 @@ private fun SettingsSheetContent(
                     includePiano, includeBass, includeStrings,
                     includeDrums, includeMetronome, includeFeedback, playbackSpeed,
                     muteMusic, repeatCount, transpose, showCursor,
-                    scoreRenderingMode, staffStavesOption, staffStavesList, jianpuStaffNumber,
+                    scoreRenderingMode, staffStavesOption, staffStavesList,
                     selectedLangTag
                 )
             }) {

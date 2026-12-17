@@ -25,6 +25,9 @@ mod layout;
 mod jianpu;
 mod staff_home;
 
+/// Number of staves in a part. Shared with MIDI so staff numbers match the renderer's.
+pub use layout::detect_staves;
+
 use crate::model::*;
 use constants::*;
 use svg_builder::{SvgBuilder, empty_svg};
@@ -142,7 +145,8 @@ fn octave_shift_amount(size: i32) -> i32 {
 /// Pass `None` or empty to render all staves. If none of the requested indices exist, staff 1 is rendered.
 ///
 /// When `use_jianpu` is true, notation is rendered in Jianpu (numbered notation): digits 1–7,
-/// key-based movable do, same repeats/directions as staff. Exactly one staff is used (first from list).
+/// key-based movable do, same repeats/directions as staff. The staff filter works the same way
+/// as in staff mode: every selected staff is drawn as a jianpu line.
 ///
 /// `transpose_semitones` is the amount the score was transposed before this call (e.g. from
 /// `transpose_score`). When non-zero and `use_jianpu` is true, scale degrees are computed in the

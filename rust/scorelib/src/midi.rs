@@ -7,6 +7,7 @@
 //! tracks (piano, bass, strings, drums, metronome) follow.
 
 use crate::accompaniment;
+use crate::renderer::detect_staves;
 use crate::model::Score;
 use crate::timemap::TimemapEntry;
 use crate::unroller::UnrolledMeasure;
@@ -42,9 +43,19 @@ pub struct MidiOptions {
     pub energy: Energy,
     /// Transposition in semitones (applied to the Score before generation).
     pub transpose: i32,
-    /// When set, only emit melody notes for these **global track** numbers
-    /// (1-based, top-to-bottom across all parts/staves: each distinct voice
-    /// line on a staff is one track). `None` / empty keeps all tracks.
+    /// Global 1-based staff numbers (across all parts, same numbering as the
+    /// renderer's staff filter) that supply the melody. `None` / empty = all staves.
+    pub staves: Option<Vec<i32>>,
+    /// When set, only emit melody notes for these track numbers. Each distinct
+    /// pitched voice on a staff is one track (ordered top-to-bottom).
+    ///
+    /// - `staves` is `None`: numbers are **global** across the whole score
+    ///   (see `discover_global_tracks`).
+    /// - `staves` is set: numbers are relative to the selected staves and
+    ///   continue across them in score order (e.g. staves 1,3 with two voices
+    ///   each → tracks 1–2 on staff 1, 3–4 on staff 3).
+    ///
+    /// `None` keeps all tracks; `Some(empty)` emits no melody notes.
     pub melody_tracks: Option<Vec<i32>>,
 }
 
@@ -60,6 +71,7 @@ impl Default for MidiOptions {
             melody_channel: 0,
             energy: Energy::Medium,
             transpose: 0,
+            staves: None,
             melody_tracks: None,
         }
     }
@@ -131,6 +143,67 @@ pub fn discover_global_tracks(score: &Score) -> Vec<GlobalTrack> {
     tracks
 }
 
+/// Melody lines chosen by `options.staves` and `options.melody_tracks`.
+///
+/// Returns `None` when neither filter is set (every voice on every staff).
+/// Otherwise returns the `(part_idx, staff, voice)` lines to play:
+///
+/// - Candidate lines are the pitched voices on the selected staves (all staves
+///   when `staves` is unset), in score order.
+/// - Track numbers index those candidates from 1. With `staves` unset this is the
+///   same as the global track number from [`discover_global_tracks`].
+fn selected_melody_lines(
+    score: &Score,
+    options: &MidiOptions,
+) -> Option<std::collections::HashSet<(usize, i32, i32)>> {
+    if options.staves.as_deref().map_or(true, |s| s.is_empty())
+        && options.melody_tracks.is_none()
+    {
+        return None;
+    }
+
+    // Global 1-based staff number = (staves in earlier parts) + local staff.
+    let mut staff_offset = Vec::with_capacity(score.parts.len());
+    let mut total_staves = 0i32;
+    for part in &score.parts {
+        staff_offset.push(total_staves);
+        total_staves += crate::renderer::detect_staves(part) as i32;
+    }
+
+    // Match the renderer's staff filter: unknown staff numbers are ignored, and if
+    // none exist the first staff is used. Unset/empty means every staff.
+    let staves: Option<Vec<i32>> = options
+        .staves
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|requested| {
+            let valid: Vec<i32> = requested
+                .iter()
+                .copied()
+                .filter(|&s| s >= 1 && s <= total_staves)
+                .collect();
+            if valid.is_empty() { vec![1] } else { valid }
+        });
+
+    let selected: std::collections::HashSet<(usize, i32, i32)> = discover_global_tracks(score)
+        .into_iter()
+        .filter(|t| {
+            staves
+                .as_ref()
+                .map_or(true, |sel| sel.contains(&(staff_offset[t.part_idx] + t.staff)))
+        })
+        .enumerate()
+        .filter(|(index, _)| {
+            options
+                .melody_tracks
+                .as_ref()
+                .map_or(true, |nums| nums.contains(&(*index as i32 + 1)))
+        })
+        .map(|(_, t)| (t.part_idx, t.staff, t.voice))
+        .collect();
+    Some(selected)
+}
+
 /// Channels used for melody SMF tracks, avoiding accompaniment (1–3) and drums (9).
 fn melody_channel_for_index(base: u8, index: usize) -> u8 {
     let candidates: [u8; 12] = [0, 7, 8, 11, 12, 13, 14, 15, 4, 5, 6, 10];
@@ -141,8 +214,8 @@ fn melody_channel_for_index(base: u8, index: usize) -> u8 {
 /// Generate a complete Standard MIDI File (SMF Type 1).
 ///
 /// `part_idx` selects which part drives unroll/timemap and accompaniment chord
-/// analysis. Melody is taken from **all** parts, filtered by global track numbers
-/// when `options.melody_tracks` is set.
+/// analysis. Melody comes from the staves in `options.staves` (all staves when
+/// unset), narrowed by `options.melody_tracks` (see [`MidiOptions::melody_tracks`]).
 pub fn generate_midi(
     score: &Score,
     part_idx: usize,
@@ -169,23 +242,13 @@ pub fn generate_midi(
     // ── Track 0: Tempo map ──────────────────────────────────────────
     tracks.push(build_tempo_track(timemap));
 
-    // ── Melody: all parts/staves, filtered by global track numbers ──
-    // Global track = top-to-bottom line index across the score (see
-    // `discover_global_tracks`).  One SMF track is emitted per (part, staff)
-    // that has at least one selected voice, each on its own MIDI channel.
+    // ── Melody: selected staves and tracks ──────────────────────────
+    // One SMF track is emitted per (part, staff) that has at least one
+    // selected voice, each on its own MIDI channel.
     if options.include_melody {
-        let global = discover_global_tracks(score);
-        // None = all tracks; Some(set) = only those (part, staff, voice) keys.
-        // Some(empty) means the user asked for tracks that don't exist / empty
-        // custom list — emit no melody notes.
-        let selected_keys: Option<std::collections::HashSet<(usize, i32, i32)>> =
-            options.melody_tracks.as_ref().map(|nums| {
-                global
-                    .iter()
-                    .filter(|t| nums.contains(&t.track_num))
-                    .map(|t| (t.part_idx, t.staff, t.voice))
-                    .collect()
-            });
+        // None = every voice on every staff; Some(set) = only these (part, staff, voice) lines.
+        // Some(empty) means the selection matched nothing — emit no melody notes.
+        let selected_keys = selected_melody_lines(score, options);
 
         let melody_ch_base = options.melody_channel & 0x0F;
         let mut channel_index = 0usize;
@@ -204,14 +267,10 @@ pub fn generate_midi(
                 let voice_filter: Option<Vec<i32>> = match &selected_keys {
                     None => None, // all voices on this staff
                     Some(set) => {
-                        let mut voices: Vec<i32> = global
+                        let mut voices: Vec<i32> = set
                             .iter()
-                            .filter(|t| {
-                                t.part_idx == pidx
-                                    && t.staff == staff
-                                    && set.contains(&(pidx, staff, t.voice))
-                            })
-                            .map(|t| t.voice)
+                            .filter(|&&(p, s, _)| p == pidx && s == staff)
+                            .map(|&(_, _, v)| v)
                             .collect();
                         voices.sort_unstable();
                         voices.dedup();
@@ -233,9 +292,9 @@ pub fn generate_midi(
                     voice_filter.as_deref(),
                 );
 
-                // Skip empty staff chunks when filtering (keeps SMF small).
-                // When playing "all", still emit the track so structure matches.
-                if selected_keys.is_some() && events.is_empty() {
+                // Skip staves with no playable notes — an empty melody track
+                // carries no sound (e.g. a rest-only or stray clef-declared staff).
+                if events.is_empty() {
                     continue;
                 }
 
@@ -694,31 +753,6 @@ pub fn ticks_to_ms(target_ticks: u32, timemap: &[TimemapEntry]) -> f64 {
     } else {
         prev_ms
     }
-}
-
-/// Detect the number of staves in a part by scanning attributes and note specifc parts.
-/// Clamped to [1, 8] to prevent OOM from malformed input (negative values wrapping
-/// to huge usize, or absurdly large stave counts).
-fn detect_staves(part: &crate::model::Part) -> usize {
-    const MAX_STAVES: usize = 8;
-    let mut max_staff = 1usize;
-    for measure in &part.measures {
-        if let Some(ref attrs) = measure.attributes {
-            if let Some(s) = attrs.staves {
-                if s > 0 {
-                    max_staff = max_staff.max((s as usize).min(MAX_STAVES));
-                }
-            }
-        }
-        for note in &measure.notes {
-            if let Some(s) = note.staff {
-                if s > 0 {
-                    max_staff = max_staff.max((s as usize).min(MAX_STAVES));
-                }
-            }
-        }
-    }
-    max_staff
 }
 
 #[cfg(test)]

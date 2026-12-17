@@ -26,8 +26,9 @@ struct MusicSource: Identifiable {
 class MidiSettings: ObservableObject {
     // ── Accompaniment track toggles ──
     @Published var includeMelody: Bool = true
-    /// Melody track filter: "all" or "custom" with comma-separated global track
-    /// numbers (top-to-bottom lines across all parts/staves, e.g. "1,3").
+    /// Melody track filter: "all" or "custom" with comma-separated track numbers
+    /// (voice lines, top-to-bottom). Numbers count within the selected staves, or across
+    /// the whole score when all staves are selected (e.g. "1,3").
     @Published var melodyTracksOption: String = "all"
     @Published var melodyTracksList: String = ""
     @Published var includePiano: Bool = false
@@ -53,11 +54,11 @@ class MidiSettings: ObservableObject {
     // ── Transpose (semitones) ──
     @Published var transpose: Int = 0
 
-    // ── Score rendering: staff vs jianpu; staff "all" or custom list (e.g. 1,3,4,6); jianpu single part number ──
+    // ── Score rendering: staff vs jianpu; staff "all" or custom list (e.g. 1,3,4,6) ──
+    // The same staff selection drives the rendered score (both modes) and the melody.
     @Published var scoreRenderingMode: String = "staff"
     @Published var staffStavesOption: String = "all"
     @Published var staffStavesList: String = ""
-    @Published var jianpuStaffNumber: String = "1"
 
     // ── Music source selection ──
     /// The default music file shown on app launch (landing page).
@@ -93,7 +94,6 @@ class MidiSettings: ObservableObject {
         static let scoreRenderingMode  = "scoreRenderingMode"
         static let staffStavesOption   = "staffStavesOption"
         static let staffStavesList     = "staffStavesList"
-        static let jianpuStaffNumber   = "jianpuStaffNumber"
         static let selectedSourceId    = "selectedSourceId"
         static let selectedFileUrl     = "selectedFileUrl"
     }
@@ -117,7 +117,6 @@ class MidiSettings: ObservableObject {
         d.set(scoreRenderingMode,  forKey: Key.scoreRenderingMode)
         d.set(staffStavesOption,   forKey: Key.staffStavesOption)
         d.set(staffStavesList,    forKey: Key.staffStavesList)
-        d.set(jianpuStaffNumber,   forKey: Key.jianpuStaffNumber)
         // External files don't survive restart — fall back to bundled default.
         let srcToSave = selectedSourceId == "external" ? "bundled" : selectedSourceId
         let urlToSave = selectedSourceId == "external" ? MidiSettings.defaultLandingFileUrl : selectedFileUrl
@@ -155,7 +154,6 @@ class MidiSettings: ObservableObject {
         if let s = d.string(forKey: Key.scoreRenderingMode)  { scoreRenderingMode  = s }
         if let s = d.string(forKey: Key.staffStavesOption)    { staffStavesOption   = s }
         if let s = d.string(forKey: Key.staffStavesList)      { staffStavesList     = s }
-        if let s = d.string(forKey: Key.jianpuStaffNumber)    { jianpuStaffNumber   = s }
         if let src = d.string(forKey: Key.selectedSourceId) { selectedSourceId = src }
         if let url = d.string(forKey: Key.selectedFileUrl)  {
             if url.hasPrefix("file://sheetmusic/") {
@@ -223,6 +221,20 @@ class MidiSettings: ObservableObject {
         return "\(formatted)×"
     }
 
+    /// Staves selected in Score Rendering: global 1-based staff numbers, sorted and unique.
+    /// Returns nil for "All" (or an empty custom list). Used for both the rendered score
+    /// and the melody, so what you see is what you hear.
+    func selectedStaves() -> [Int]? {
+        guard staffStavesOption != "all" else { return nil }
+        let list = staffStavesList.split(separator: ",")
+            .compactMap { seg -> Int? in
+                let digits = seg.filter { $0.isNumber }
+                return digits.isEmpty ? nil : Int(digits)
+            }
+        let sorted = Array(Set(list)).sorted()
+        return sorted.isEmpty ? nil : sorted
+    }
+
     /// Serialize to the JSON format expected by the Rust FFI layer.
     func toJson() -> String {
         var parts = [
@@ -249,6 +261,9 @@ class MidiSettings: ObservableObject {
             // Always send the key when custom: empty list means no melody lines
             // (not "all tracks").
             parts.append("\"melody_tracks\":\"\(csv)\"")
+        }
+        if let staves = selectedStaves() {
+            parts.append("\"staves\":\"\(staves.map(String.init).joined(separator: ","))\"")
         }
         return "{\(parts.joined(separator: ","))}"
     }

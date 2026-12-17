@@ -169,7 +169,6 @@ struct SheetMusicView: View {
             .onChange(of: midiSettings.scoreRenderingMode) { _ in loadScore(width: geometry.size.width) }
             .onChange(of: midiSettings.staffStavesOption) { _ in loadScore(width: geometry.size.width) }
             .onChange(of: midiSettings.staffStavesList) { _ in loadScore(width: geometry.size.width) }
-            .onChange(of: midiSettings.jianpuStaffNumber) { _ in loadScore(width: geometry.size.width) }
             .onChange(of: geometry.size.width) { newWidth in
                 // Re-render when width changes (e.g. device rotation)
                 if abs(newWidth - lastRenderedWidth) > 10 {
@@ -230,18 +229,8 @@ struct SheetMusicView: View {
         lastOptionsJson = optionsJson
         let transposeVal = Int32(midiSettings.transpose)
 
-        let partsFilter: String?
-        if midiSettings.staffStavesOption == "all" {
-            partsFilter = nil
-        } else {
-            let list = midiSettings.staffStavesList.split(separator: ",")
-                .compactMap { seg -> Int? in
-                    let s = seg.filter { $0.isNumber }
-                    return s.isEmpty ? nil : Int(s)
-                }
-            let sorted = Array(Set(list)).sorted()
-            partsFilter = sorted.isEmpty ? nil : sorted.map(String.init).joined(separator: ",")
-        }
+        // Same staff selection as the melody (see MidiSettings.selectedStaves).
+        let partsFilter = midiSettings.selectedStaves()?.map(String.init).joined(separator: ",")
 
         // Capture resolved file data on the main thread before going to background.
         guard let (resolvedData, ext) = resolveCurrentFileData() else {

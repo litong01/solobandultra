@@ -223,7 +223,7 @@ pub fn score_to_json(score: &Score) -> Result<String, String> {
 /// `transpose` shifts all pitches by the given number of semitones (0 = no change).
 ///
 /// `staff_indices_1based` limits which staves are drawn by global staff index (1 = first staff, 2 = second, etc.). Pass `None` for all.
-/// `use_jianpu` when true renders in Jianpu (numbered notation); exactly one staff is used.
+/// `use_jianpu` when true renders in Jianpu (numbered notation), using the same staff selection.
 pub fn render_file_to_svg<P: AsRef<std::path::Path>>(
     path: P,
     page_width: Option<f64>,
@@ -244,7 +244,7 @@ pub fn render_file_to_svg<P: AsRef<std::path::Path>>(
 /// `transpose` shifts all pitches by the given number of semitones (0 = no change).
 ///
 /// `staff_indices_1based` limits which staves are drawn by global staff index (1 = first staff, 2 = second, etc.). Pass `None` for all.
-/// `use_jianpu` when true renders in Jianpu (numbered notation); exactly one staff is used.
+/// `use_jianpu` when true renders in Jianpu (numbered notation), using the same staff selection.
 pub fn render_bytes_to_svg(
     data: &[u8],
     extension: Option<&str>,
@@ -507,9 +507,12 @@ pub unsafe extern "C" fn scorelib_free_string(ptr: *mut c_char) {
 /// `options_json` is a JSON string with fields:
 ///   `include_melody`, `include_piano`, `include_bass`, `include_strings`,
 ///   `include_drums`, `include_metronome`, `energy` ("soft"/"medium"/"strong"),
-///   `transpose`, `melody_tracks` (comma-separated global track numbers, e.g.
-///   "1,3" — top-to-bottom lines across all parts/staves; omitted = all;
-///   present but empty = no melody lines). Legacy `melody_track`:N is also accepted.
+///   `transpose`, `staves` (comma-separated global staff numbers, same numbering
+///   as the staff filter for rendering; omitted or empty = all staves),
+///   `melody_tracks` (comma-separated track numbers, e.g. "1,3"; counted within
+///   the selected staves, or across the whole score when `staves` is omitted;
+///   omitted = all; present but empty = no melody lines). Legacy `melody_track`:N
+///   is also accepted.
 /// Pass null to use defaults.
 ///
 /// # Safety
@@ -814,7 +817,13 @@ pub fn parse_midi_options_from_json_str(json_str: &str) -> MidiOptions {
             opts.transpose = val;
         }
     }
-    // Parse "melody_tracks":"1,2,3" — comma-separated global track numbers.
+    // Parse "staves":"1,3" — comma-separated global staff numbers (same as the
+    // render staff filter). Absent, empty, or invalid → None (all staves).
+    if let Some(staves) = extract_json_string_value(json_str, "staves") {
+        opts.staves = parse_parts_filter(Some(&staves))
+            .map(|v| v.into_iter().map(|n| n as i32).collect());
+    }
+    // Parse "melody_tracks":"1,2,3" — comma-separated track numbers.
     // Key present with empty string → Some([]) (no melody). Key absent → None (all).
     if let Some(tracks) = extract_json_string_value(json_str, "melody_tracks") {
         if tracks.trim().is_empty() {
@@ -1129,6 +1138,19 @@ mod tests {
         assert_eq!(opts.transpose, 2);
         let opts = parse_midi_options_from_json_str(r#"{"transpose": -3}"#);
         assert_eq!(opts.transpose, -3);
+    }
+
+    #[test]
+    fn parse_midi_options_staves() {
+        let opts = parse_midi_options_from_json_str(r#"{}"#);
+        assert_eq!(opts.staves, None);
+        let opts = parse_midi_options_from_json_str(r#"{"staves":""}"#);
+        assert_eq!(opts.staves, None);
+        let opts = parse_midi_options_from_json_str(r#"{"staves":"1,3"}"#);
+        assert_eq!(opts.staves, Some(vec![1, 3]));
+        let opts = parse_midi_options_from_json_str(r#"{"staves": "2", "melody_tracks": "1"}"#);
+        assert_eq!(opts.staves, Some(vec![2]));
+        assert_eq!(opts.melody_tracks, Some(vec![1]));
     }
 
     #[test]

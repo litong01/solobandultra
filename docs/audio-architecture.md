@@ -49,8 +49,10 @@ Track selection and playback options are controlled by `MidiOptions`:
 | `include_metronome` | `true`  | Include metronome click track            |
 | `energy`            | Medium  | Dynamics level: Soft, Medium, or Strong  |
 | `transpose`         | `0`     | Semitones to transpose (positive = up)   |
+| `staves`            | all     | Global staff numbers that supply the melody (same numbering as the Score Rendering staff filter) |
+| `melody_tracks`     | all     | Track numbers to play. Counted within `staves` when set, otherwise across the whole score |
 
-Options are serialized as a JSON string and parsed on the Rust side.
+Options are serialized as a JSON string and parsed on the Rust side. The Score Rendering staff selection is passed as `staves`, so the melody matches the staves being displayed (in both staff and Jianpu modes).
 
 ### 2. SoundFont Synthesis (Rust)
 
