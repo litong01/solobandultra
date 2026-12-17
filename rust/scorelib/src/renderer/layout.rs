@@ -36,6 +36,13 @@ pub(super) struct PartStaffInfo {
     pub(super) lyric_extra: f64,
 }
 
+impl PartStaffInfo {
+    /// Safe lookup for the relative Y offset of a displayed staff.
+    pub(super) fn staff_y_offset(&self, display_idx: usize) -> f64 {
+        self.staff_y_offsets.get(display_idx).copied().unwrap_or(0.0)
+    }
+}
+
 pub(super) struct SystemLayout {
     pub(super) y: f64,
     #[allow(dead_code)]
@@ -656,7 +663,20 @@ pub(super) fn compute_layout_with_staff_filter(
                     let gap = if lines > 0 {
                         let next_staff_num = staff_nums[display_idx + 1];
                         let (max_below_upper, max_above_lower) = if use_jianpu {
-                            (0.0f64, 0.0f64)
+                            // In jianpu mode, stacked voices on the upper staff can extend below
+                            // STAFF_HEIGHT; reserve clearance so inter-staff lyrics stay clear of
+                            // the lower staff's numerals.
+                            let mut upper_voices = std::collections::HashSet::new();
+                            for &mi in &system_measure_idxs {
+                                if mi >= part.measures.len() { continue; }
+                                for n in &part.measures[mi].notes {
+                                    if !n.rest && !n.grace && n.staff.unwrap_or(1) == staff_num as i32 {
+                                        upper_voices.insert(n.voice.unwrap_or(1));
+                                    }
+                                }
+                            }
+                            let extra_voices = upper_voices.len().saturating_sub(1) as f64;
+                            (extra_voices * 22.0, 12.0)
                         } else {
                             let mut below_upper = 0.0f64;
                             let mut above_lower = 0.0f64;

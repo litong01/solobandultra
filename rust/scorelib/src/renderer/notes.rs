@@ -4,7 +4,7 @@ use crate::model::*;
 use super::constants::*;
 use super::glyphs::*;
 use super::svg_builder::{SvgBuilder, vexflow_outline_to_svg, vf_outline_to_svg};
-use super::beat_map::{pitch_to_staff_y, is_filled_note, note_x_positions_from_beat_map};
+use super::beat_map::{pitch_to_staff_y, is_filled_note, note_x_positions_from_beat_map, compute_note_beat_times};
 use super::tuplet::find_tuplet_groups;
 
 // ── Grace note constants ─────────────────────────────────────────────
@@ -39,6 +39,7 @@ pub(super) fn compute_note_x_positions_with_collision_offsets(
     beat_x_map: &[(f64, f64)],
 ) -> (Vec<f64>, Vec<f64>) {
     let base_positions = note_x_positions_from_beat_map(&measure.notes, divisions, beat_x_map);
+    let beat_times = compute_note_beat_times(&measure.notes, divisions.max(1));
     let mut notehead_xs = base_positions.clone();
     let mut stem_xs = base_positions.clone();
 
@@ -55,9 +56,11 @@ pub(super) fn compute_note_x_positions_with_collision_offsets(
         stem_up: bool,
     }
 
-    // Group simultaneous pitched, non-grace, non-rest notes on this staff by beat bucket.
+    // Group simultaneous pitched, non-grace, non-rest notes on this staff by musical beat time
+    // (immune to narrow-screen pixel compression).
     let mut buckets: std::collections::BTreeMap<i64, Vec<NoteEntry>> = std::collections::BTreeMap::new();
     for (i, note) in measure.notes.iter().enumerate() {
+        if i >= base_positions.len() { break; }
         if note.rest || note.grace { continue; }
         if let Some(sf) = staff_filter {
             if note.staff.unwrap_or(1) != sf { continue; }
@@ -71,7 +74,8 @@ pub(super) fn compute_note_x_positions_with_collision_offsets(
             Some("down") => false,
             _ => y >= staff_y + 20.0,
         };
-        let beat_bucket = (base_positions[i] * 2.0).round() as i64;
+        let beat = beat_times.get(i).copied().unwrap_or(0.0);
+        let beat_bucket = (beat * 1000.0).round() as i64;
         buckets.entry(beat_bucket).or_default().push(NoteEntry {
             idx: i,
             voice: note.voice.unwrap_or(1),

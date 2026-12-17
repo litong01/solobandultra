@@ -742,3 +742,73 @@ fn render_multi_voice_second_offsets_lower_notehead() {
         "C4 (3rd below E4) should stay aligned at same x; got E4.x={e4_m2_x}, C4.x={c4_m2_x}"
     );
 }
+
+/// Render every real `.mxl` and `.musicxml` score in `sheetmusic/` across desktop & phone widths,
+/// staff & jianpu modes, staff selections, transpositions, and playback map generation — verifying
+/// no panics, no NaN/inf coordinates, and valid SVG/JSON output on all real-world scores.
+#[test]
+fn render_all_sheetmusic_corpus_matrix() {
+    let dir = sheetmusic_dir();
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .expect("read sheetmusic dir")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            matches!(
+                p.extension().and_then(|s| s.to_str()),
+                Some("mxl") | Some("musicxml") | Some("xml")
+            )
+        })
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "expected sheetmusic files");
+
+    let mut total_renders = 0usize;
+    for path in &files {
+        let name = path.file_name().unwrap().to_string_lossy();
+        let score = parse_file(path).unwrap_or_else(|e| panic!("Failed to parse {name}: {e}"));
+
+        // Skip huge 506-measure Chopin on the full matrix (it has its own dedicated tests)
+        // except for one staff + phone check so the test suite stays fast.
+        let configs: Vec<(Option<f64>, Option<&[usize]>, bool, i32)> = if score.measure_count() > 100 {
+            vec![
+                (Some(820.0), None, false, 0),
+                (Some(390.0), Some(&[1][..]), false, 0),
+            ]
+        } else {
+            vec![
+                (Some(820.0), None, false, 0),
+                (Some(390.0), None, false, 0),
+                (Some(820.0), None, true, 0),
+                (Some(390.0), None, true, 0),
+                (Some(820.0), Some(&[1][..]), false, 0),
+                (Some(820.0), Some(&[2][..]), false, 0),
+                (Some(820.0), None, false, 3),
+            ]
+        };
+
+        for (width, staves, use_jianpu, transpose) in configs {
+            let svg = render_score_to_svg(&score, width, staves, use_jianpu, transpose);
+            assert!(
+                svg.starts_with("<svg") && svg.contains("</svg>"),
+                "{name} (w={width:?}, staves={staves:?}, jianpu={use_jianpu}, tr={transpose}): invalid SVG"
+            );
+            assert!(
+                !svg.contains("NaN") && !svg.contains("inf"),
+                "{name} (w={width:?}, staves={staves:?}, jianpu={use_jianpu}, tr={transpose}): NaN/inf in SVG"
+            );
+            total_renders += 1;
+        }
+
+        // Also verify playback map matches layout cleanly with finite coordinates.
+        let map = scorelib::generate_playback_map(&score, Some(390.0), None, false);
+        assert!(!map.systems.is_empty(), "{name}: playback map has no systems");
+        for sys in &map.systems {
+            assert!(
+                sys.y.is_finite() && sys.height.is_finite() && sys.height > 0.0,
+                "{name}: invalid system geometry y={} height={}",
+                sys.y, sys.height
+            );
+        }
+    }
+    println!("✓ Corpus matrix passed: {} files, {} SVG renders verified", files.len(), total_renders);
+}

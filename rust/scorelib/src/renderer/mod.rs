@@ -328,7 +328,7 @@ pub fn render_score_to_svg(
             for (display_idx, &staff_num) in part_info.staff_nums.iter().enumerate() {
                 let staff_y = system_y
                     + part_info.y_offset
-                    + part_info.staff_y_offsets[display_idx];
+                    + part_info.staff_y_offset(display_idx);
 
                 if use_jianpu {
                     // Jianpu: key and time are drawn per measure at the bar (see below), not in the system prefix.
@@ -499,7 +499,7 @@ pub fn render_score_to_svg(
                 for (display_idx, &staff_num) in part_info.staff_nums.iter().enumerate() {
                     let staff_top = system_y
                         + part_info.y_offset
-                        + part_info.staff_y_offsets[display_idx];
+                        + part_info.staff_y_offset(display_idx);
                     let mut lowest = staff_top + STAFF_HEIGHT;
                     for ml_pre in &system.measures {
                         let mi = ml_pre.measure_idx;
@@ -539,7 +539,7 @@ pub fn render_score_to_svg(
                     } else {
                         let next_staff_top = system_y
                             + part_info.y_offset
-                            + part_info.staff_y_offsets[display_idx + 1];
+                            + part_info.staff_y_offset(display_idx + 1);
                         let desired_y = (lowest + LYRICS_PAD_BELOW).max(staff_top + LYRICS_MIN_Y_BELOW_STAFF);
                         // Keep inter-staff lyrics clear of the next staff's top line even if low ledger notes exist.
                         let extra_lines = staff_lines.saturating_sub(1) as f64 * part_info.lyric_plan.line_height;
@@ -565,7 +565,7 @@ pub fn render_score_to_svg(
                     if let Some(start) = global_open_slurs.remove(&key) {
                         let staff_y = system_y
                             + part_info.y_offset
-                            + part_info.staff_y_offsets[display_idx];
+                            + part_info.staff_y_offset(display_idx);
                         let y_offset = start.y - start.staff_y;
                         staff_slurs.insert(key.2, SlurStart {
                             x: PAGE_MARGIN_LEFT + CLEF_SPACE,
@@ -595,7 +595,7 @@ pub fn render_score_to_svg(
                     if let Some(start) = global_open_ties.remove(&key) {
                         let staff_y = system_y
                             + part_info.y_offset
-                            + part_info.staff_y_offsets[display_idx];
+                            + part_info.staff_y_offset(display_idx);
                         let y_offset = start.y - start.staff_y;
                         staff_ties.insert(key.2, TieStart {
                             x: PAGE_MARGIN_LEFT + CLEF_SPACE,
@@ -671,7 +671,7 @@ pub fn render_score_to_svg(
                 for (display_idx, &staff_num) in part_info.staff_nums.iter().enumerate() {
                     let staff_y = system_y
                         + part_info.y_offset
-                        + part_info.staff_y_offsets[display_idx];
+                        + part_info.staff_y_offset(display_idx);
 
                     // ── Inline key/time signature changes (staff mode only) ──
                     if !use_jianpu {
