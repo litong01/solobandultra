@@ -1,4 +1,4 @@
-# SoloBand Ultra
+# mysoloband
 
 A native iOS and Android mobile app for rendering and playing MusicXML sheet music, powered by a Rust rendering engine.
 

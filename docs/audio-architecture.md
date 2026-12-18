@@ -2,7 +2,7 @@
 
 ## Overview
 
-SoloBandUltra renders MusicXML sheet music into playable audio entirely **offline** — no real-time MIDI synthesis. The pipeline runs in a shared Rust core and produces a WAV file that both iOS and Android play back natively.
+mysoloband renders MusicXML sheet music into playable audio entirely **offline** — no real-time MIDI synthesis. The pipeline runs in a shared Rust core and produces a WAV file that both iOS and Android play back natively.
 
 ```
 MusicXML → Parse → Transpose → MIDI (SMF Type 1) → SoundFont Synthesis → WAV

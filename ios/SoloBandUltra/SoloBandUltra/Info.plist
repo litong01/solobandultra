@@ -146,7 +146,7 @@
 		<string>audio</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>SoloBand Ultra uses the microphone to provide real-time pitch and rhythm feedback while you practice.</string>
+	<string>mysoloband uses the microphone to provide real-time pitch and rhythm feedback while you practice.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UILaunchScreen</key>

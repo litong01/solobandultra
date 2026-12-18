@@ -1,6 +1,6 @@
-# SoloBand Ultra — Features Guide
+# mysoloband — Features Guide
 
-SoloBand Ultra helps you read, practice, and perform sheet music with customizable accompaniment, playback controls, score notation options, real-time performance feedback, and synchronized group practice.
+mysoloband helps you read, practice, and perform sheet music with customizable accompaniment, playback controls, score notation options, real-time performance feedback, and synchronized group practice.
 
 ---
 
