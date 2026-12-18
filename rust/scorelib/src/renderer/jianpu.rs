@@ -375,15 +375,21 @@ fn draw_jianpu_note(
     );
 
     let dot_r = (1.7 * s).max(0.9);
-    let dot_step = 4.4 * s;
+    let dot_step = 4.2 * s;
+    // Hug octave dots closely to their own digit so in stacked multi-voice jianpu
+    // each dot is unmistakably grouped with its owning numeral.
     for k in 0..octave_dots.max(0) {
-        let cy = y - font_size * 0.64 - dot_step * (k as f64);
+        let cy = y - font_size * 0.56 - dot_step * (k as f64);
         svg.circle(nx, cy, dot_r, NOTE_COLOR);
     }
 
     let underline_base_y = y + font_size * 0.48;
     let underline_step = 3.5 * s;
-    let lower_start = underline_base_y + underline_step * (underlines as f64) + 3.0 * s;
+    let lower_start = if underlines == 0 {
+        y + font_size * 0.56
+    } else {
+        underline_base_y + underline_step * (underlines as f64) + 2.2 * s
+    };
     for k in 0..(-octave_dots).max(0) {
         let cy = lower_start + dot_step * (k as f64);
         svg.circle(nx, cy, dot_r, NOTE_COLOR);
@@ -408,9 +414,9 @@ fn jianpu_chord_layout(count: usize) -> (f64, f64) {
     let step = if count <= 1 {
         0.0
     } else if count <= 3 {
-        28.0
+        34.0
     } else {
-        24.0
+        28.0
     };
     (JIANPU_FONT_SIZE, step)
 }
@@ -556,7 +562,7 @@ pub(super) fn render_jianpu_measure(
     let usable_width = (measure_width - left_inset - right_inset).max(0.0);
     let primary_voice = primary_voice_for_staff(measure, staff_filter);
 
-    // Top layer only: count slots from primary-voice principals so layout matches what we draw.
+    // Top layer only: count slots from primary-voice principals as a minimum beat span.
     let total_slots: f64 = measure
         .notes
         .iter()
@@ -568,13 +574,6 @@ pub(super) fn render_jianpu_measure(
         })
         .map(|n| slot_count_for_duration(n.duration as f64 / div))
         .sum();
-    let slot_x = |slot_index: f64| -> f64 {
-        if total_slots <= 0.0 {
-            left_x
-        } else {
-            left_x + (slot_index / total_slots) * usable_width
-        }
-    };
 
     let tuplet_groups = find_tuplet_groups(measure, Some(staff_filter));
 
@@ -596,15 +595,31 @@ pub(super) fn render_jianpu_measure(
         );
     }
 
-    // Beat onsets (in quarters) for all notes in this measure, used to suppress redundant
-    // secondary-voice rests that fall while a pitched note on the same staff is already sustaining.
+    // Beat onsets (in quarters) for all notes in this measure, used for beat-accurate dash
+    // placement (preventing secondary-voice dashes from spilling across the right barline)
+    // and to suppress redundant secondary-voice rests during sustaining pitched notes.
     let note_beats = super::beat_map::compute_note_beat_times(&measure.notes, divisions);
+
+    // Total beats in this measure (from the latest note end on this staff, or primary-voice slots).
+    let measure_total_beats: f64 = measure
+        .notes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.staff.unwrap_or(1) == staff_filter && !n.grace)
+        .map(|(k, n)| note_beats.get(k).copied().unwrap_or(0.0) + n.duration as f64 / div)
+        .fold(0.0_f64, f64::max)
+        .max(total_slots)
+        .max(1.0);
+    let dash_x_for_beat = |beat: f64, note_x: f64| -> f64 {
+        let raw = left_x + (beat / measure_total_beats) * usable_width;
+        let max_x = (measure_x + measure_width - 10.0).max(note_x + 10.0);
+        raw.max(note_x + 12.0).min(max_x)
+    };
 
     // Render each note/chord/rest as SVG marks + serif digit; collect underline spans per voice
     // so stacked polyphonic voices (e.g. Soprano + Alto on one staff) each get their own duration
     // underlines rather than only underlining the bottommost voice.
     const X_EPS: f64 = 0.5;
-    let mut current_slot_index: f64 = 0.0;
     let mut underline_items_by_voice: std::collections::BTreeMap<i32, Vec<(f64, u8, f64)>> =
         std::collections::BTreeMap::new();
     let mut i = 0;
@@ -681,18 +696,15 @@ pub(super) fn render_jianpu_measure(
             }
             let duration_quarters = lead_rest.duration as f64 / div;
             let (underlines, dot, dashes) = duration_to_jianpu(duration_quarters, lead_rest.dot);
-            let slot_count = slot_count_for_duration(duration_quarters);
             draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, dot);
             underline_items_by_voice
                 .entry(lead_rest.voice.unwrap_or(TOP_VOICE))
                 .or_default()
                 .push((nx, underlines, jianpu_center_y + JIANPU_FONT_SIZE * 0.48));
+            let rest_beat = note_beats.get(lead_idx).copied().unwrap_or(0.0);
             for k in 0..dashes {
-                let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
+                let dash_x = dash_x_for_beat(rest_beat + 1.0 + k as f64, nx);
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
-            }
-            if main_indices.iter().any(|&k| measure.notes[k].voice.unwrap_or(TOP_VOICE) == primary_voice) {
-                current_slot_index += slot_count;
             }
             i += 1;
             continue;
@@ -720,6 +732,8 @@ pub(super) fn render_jianpu_measure(
             .filter_map(|(_, n)| if !n.rest && n.pitch.is_some() { Some(*n) } else { None })
             .collect();
 
+        let lead_idx = group_notes.first().map(|(idx, _)| *idx).unwrap_or(i);
+        let lead_beat = note_beats.get(lead_idx).copied().unwrap_or(0.0);
         if pitched_notes.is_empty() {
             draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, suffix_dot);
             underline_items_by_voice
@@ -727,7 +741,7 @@ pub(super) fn render_jianpu_measure(
                 .or_default()
                 .push((nx, underlines, jianpu_center_y + JIANPU_FONT_SIZE * 0.48));
             for k in 0..suffix_dashes {
-                let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
+                let dash_x = dash_x_for_beat(lead_beat + 1.0 + k as f64, nx);
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
             }
         } else {
@@ -760,13 +774,9 @@ pub(super) fn render_jianpu_measure(
                 }
             }
             for k in 0..suffix_dashes {
-                let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
+                let dash_x = dash_x_for_beat(lead_beat + 1.0 + k as f64, nx);
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
             }
-        }
-
-        if group_indices.iter().any(|&k| measure.notes[k].voice.unwrap_or(TOP_VOICE) == primary_voice) {
-            current_slot_index += slot_count_for_duration(duration_quarters);
         }
 
         // If this group is the start of a tuplet, draw bracket (tie) at the top with the number on it.

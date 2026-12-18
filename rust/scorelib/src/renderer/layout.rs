@@ -695,7 +695,7 @@ pub(super) fn compute_layout_with_staff_filter(
                                 }
                             }
                             let extra_voices = upper_voices.len().saturating_sub(1) as f64;
-                            (extra_voices * 26.0, 16.0)
+                            (extra_voices * 32.0, 18.0)
                         } else {
                             let mut below_upper = 0.0f64;
                             let mut above_lower = 0.0f64;

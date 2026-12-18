@@ -604,6 +604,16 @@ fn render_lord_in_his_holy_temple_jianpu() {
         underline_count >= 4,
         "expected at least 4 eighth-note underlines (one per stacked SATB voice in M5), got {underline_count}"
     );
+    // No duration dash (stroke-width="1.8") may spill past the right edge of its measure / page.
+    for line in svg.lines().filter(|l| l.contains("<line ") && l.contains(r#"stroke-width="1.8""#)) {
+        if let Some(p) = line.find("x2=\"") {
+            let rest = &line[p + 4..];
+            if let Some(e) = rest.find('"') {
+                let x2: f64 = rest[..e].parse().unwrap_or(0.0);
+                assert!(x2 <= 790.5, "duration dash spilled past right margin: {line}");
+            }
+        }
+    }
 }
 
 /// On a grand-staff part (2 staves), lyrics attached to staff 1 must render between staff 1

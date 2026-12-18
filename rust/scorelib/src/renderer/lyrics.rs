@@ -462,9 +462,26 @@ pub(super) fn render_lyrics(
             let family = if is_cjk { CJK_FONT_STACK } else { LYRICS_LATIN_FONT_STACK };
             let font_size = if is_cjk { LYRICS_FONT_SIZE_CJK } else { LYRICS_FONT_SIZE };
 
-            // Every syllable is centered under its note without appending " -".
+            // Center the syllable's core characters under its note while hanging trailing
+            // punctuation (especially full-width CJK `，`, `。`, etc.) to the right so
+            // characters like `静，` stay visually centered directly under the numeral/notehead.
+            let is_trailing_punct = |c: char| {
+                matches!(
+                    c,
+                    '，' | '。' | '、' | '；' | '：' | '！' | '？' | '”' | '’' | '》' | '」'
+                        | ',' | '.' | ';' | ':' | '!' | '?' | '"' | '\''
+                )
+            };
+            let core = lyric.text.trim_end_matches(is_trailing_punct);
+            let trailing_punct = &lyric.text[core.len()..];
+            let punct_shift = if !core.is_empty() && !trailing_punct.is_empty() {
+                estimate_text_width(trailing_punct, font_size) * 0.5
+            } else {
+                0.0
+            };
+
             svg.styled_text(
-                center_x, lyric_y,
+                center_x + punct_shift, lyric_y,
                 &lyric.text,
                 font_size,
                 "normal",
