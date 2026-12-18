@@ -14,11 +14,12 @@ pub(super) const LATIN_FONT_STACK: &str = "Edwin, Georgia, serif";
 pub(super) const LYRICS_LATIN_FONT_STACK: &str = "Georgia, 'Times New Roman', serif";
 
 /// The CJK font stack used for all Chinese/Japanese/Korean text.
-/// Prefers Kaiti / Songti (traditional music-engraving look on Apple platforms),
-/// falling back to the app-bundled "Noto Sans CJK" (NotoSansCJK-Regular.ttc via @font-face)
-/// on Android and devices without Kaiti/Songti installed.
+/// Prefers Kaiti / Songti (traditional music-engraving look on Apple platforms), then the
+/// system PingFang SC on iOS/macOS devices without Kaiti/Songti, and finally the app-bundled
+/// "Noto Sans CJK" (NotoSansCJK-Regular.ttc via @font-face) on Android and other platforms.
+/// PingFang must precede the bundled Noto so iOS uses its system font instead of Noto.
 pub(super) const CJK_FONT_STACK: &str =
-    "Kaiti SC, Kaiti TC, KaiTi, STKaiti, Songti SC, Songti TC, Noto Sans CJK, PingFang SC, Noto Sans CJK SC, serif";
+    "Kaiti SC, Kaiti TC, KaiTi, STKaiti, Songti SC, Songti TC, PingFang SC, Noto Sans CJK, Noto Sans CJK SC, serif";
 
 /// Returns true if `text` contains any character that should use the CJK font (Noto Sans CJK):
 /// Chinese (ideographs), Japanese (Kanji, Hiragana, Katakana), or Korean (Hangul).
@@ -49,11 +50,11 @@ pub(super) fn font_for_text(text: &str) -> &'static str {
 
 pub(super) const LYRICS_COLOR: &str = "#000000";
 pub(super) const LYRICS_FONT_SIZE: f64 = 11.5;
-pub(super) const LYRICS_FONT_SIZE_CJK: f64 = 13.5;
-pub(super) const LYRICS_PAD_BELOW: f64 = 14.0;
+pub(super) const LYRICS_FONT_SIZE_CJK: f64 = 15.0;
+pub(super) const LYRICS_PAD_BELOW: f64 = 15.0;
 pub(super) const LYRICS_LINE_HEIGHT: f64 = 16.0;
 /// Line height between lyric verses when using CJK font (larger font needs more vertical space).
-pub(super) const LYRICS_LINE_HEIGHT_CJK: f64 = 17.5;
+pub(super) const LYRICS_LINE_HEIGHT_CJK: f64 = 20.0;
 pub(super) const LYRICS_MIN_Y_BELOW_STAFF: f64 = 50.0;
 /// When lyrics are positioned from note (e.g. jianpu), vertical distance below the note to the lyric baseline.
 pub(super) const LYRICS_BELOW_NOTE_OFFSET: f64 = 28.0;
