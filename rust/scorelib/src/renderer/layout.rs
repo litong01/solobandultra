@@ -254,6 +254,25 @@ pub(super) fn compute_layout_with_staff_filter(
             }
 
             let mut w = (beats * STAFF_PER_BEAT_MIN_WIDTH).max(MIN_MEASURE_WIDTH);
+            // Content-density floor: measures with many rhythmic onsets (e.g. 8th/16th runs)
+            // need proportional horizontal room so noteheads, flags, and beams don't collide.
+            let mut onset_lists: Vec<Vec<f64>> = Vec::new();
+            for (pidx, _) in parts_with_staves {
+                let part = &score.parts[*pidx];
+                if mi < part.measures.len() {
+                    onset_lists.push(compute_note_beat_times(
+                        &part.measures[mi].notes,
+                        lyrics_divs[*pidx],
+                    ));
+                }
+            }
+            let n_onsets = count_unique_beat_slots(&onset_lists);
+            if n_onsets > 1 {
+                let density_w = 20.0 + (n_onsets as f64) * 14.5;
+                if density_w > w {
+                    w = density_w;
+                }
+            }
             if has_key_change[mi] {
                 let old_fifths = if mi > 0 {
                     running_keys[mi - 1].as_ref().map_or(0, |k| k.fifths)
@@ -676,7 +695,7 @@ pub(super) fn compute_layout_with_staff_filter(
                                 }
                             }
                             let extra_voices = upper_voices.len().saturating_sub(1) as f64;
-                            (extra_voices * 22.0, 12.0)
+                            (extra_voices * 26.0, 16.0)
                         } else {
                             let mut below_upper = 0.0f64;
                             let mut above_lower = 0.0f64;

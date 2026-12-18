@@ -171,15 +171,15 @@ pub(super) fn render_dynamics(
     placement: Option<&str>,
 ) {
     let y = if placement == Some("below") {
-        staff_y + STAFF_HEIGHT + 18.0
+        staff_y + STAFF_HEIGHT + 16.0
     } else {
-        staff_y - 15.0
+        staff_y - 10.0
     };
     svg.elements.push(format!(
         "<text x=\"{:.1}\" y=\"{:.1}\" \
          font-family=\"Georgia, 'Times New Roman', serif\" \
-         font-size=\"15\" font-weight=\"bold\" font-style=\"italic\" \
-         fill=\"#1a1a1a\" text-anchor=\"start\">{}</text>",
+         font-size=\"14\" font-weight=\"bold\" font-style=\"italic\" \
+         fill=\"#000000\" text-anchor=\"middle\">{}</text>",
         x, y, escape_xml(dynamics)
     ));
 }
@@ -197,22 +197,63 @@ fn escape_xml(s: &str) -> String {
 // ═══════════════════════════════════════════════════════════════════════
 
 pub(super) fn render_brace(svg: &mut SvgBuilder, x: f64, top_y: f64, bottom_y: f64) {
+    // Calligraphic tapered grand-staff brace (pointed tips, thick expressive waist, pointed cusp).
     let mid_y = (top_y + bottom_y) / 2.0;
     let h = bottom_y - top_y;
-    let w = BRACE_WIDTH;
+    let w = BRACE_WIDTH + 1.5;
 
     let path = format!(
-        "M{:.1},{:.1} C{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} \
-         C{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
+        "M{:.1},{:.1} \
+         C{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} \
+         C{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} \
+         C{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} \
+         C{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} Z",
+        // Top tip -> outer curve down to middle cusp
         x, top_y,
-        x, top_y + h * 0.28,
-        x - w, mid_y - h * 0.08,
+        x - w * 1.15, top_y + h * 0.14,
+        x - w * 0.15, mid_y - h * 0.14,
         x - w, mid_y,
-        x - w, mid_y + h * 0.08,
-        x, bottom_y - h * 0.28,
+        // Middle cusp -> outer curve down to bottom tip
+        x - w * 0.15, mid_y + h * 0.14,
+        x - w * 1.15, bottom_y - h * 0.14,
         x, bottom_y,
+        // Bottom tip -> inner curve back up to middle cusp (narrower for tapered thickness)
+        x - w * 0.78, bottom_y - h * 0.16,
+        x + w * 0.10, mid_y + h * 0.13,
+        x - w * 0.72, mid_y,
+        // Middle cusp -> inner curve back up to top tip
+        x + w * 0.10, mid_y - h * 0.13,
+        x - w * 0.78, top_y + h * 0.16,
+        x, top_y,
     );
-    svg.path(&path, "none", NOTE_COLOR, 2.5);
+    svg.path(&path, NOTE_COLOR, "none", 0.0);
+}
+
+/// Render an orchestral/choral winged bracket `[` to the left of grouped staves.
+pub(super) fn render_bracket(svg: &mut SvgBuilder, x: f64, top_y: f64, bottom_y: f64) {
+    let bx = x - 6.0;
+    // Thick vertical spine
+    svg.rect(bx - 1.8, top_y - 2.0, 3.6, (bottom_y - top_y) + 4.0, NOTE_COLOR, "none", 0.0);
+    // Curved top wing
+    let top_wing = format!(
+        "M{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1} Z",
+        bx - 1.8, top_y - 2.0,
+        bx + 5.0, top_y - 3.5,
+        bx + 9.5, top_y - 7.5,
+        bx + 5.5, top_y - 0.5,
+        bx + 1.8, top_y + 0.5,
+    );
+    svg.path(&top_wing, NOTE_COLOR, "none", 0.0);
+    // Curved bottom wing
+    let bot_wing = format!(
+        "M{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1} Z",
+        bx - 1.8, bottom_y + 2.0,
+        bx + 5.0, bottom_y + 3.5,
+        bx + 9.5, bottom_y + 7.5,
+        bx + 5.5, bottom_y + 0.5,
+        bx + 1.8, bottom_y - 0.5,
+    );
+    svg.path(&bot_wing, NOTE_COLOR, "none", 0.0);
 }
 
 pub(super) fn render_staff_lines(svg: &mut SvgBuilder, x1: f64, x2: f64, staff_y: f64) {
@@ -312,8 +353,8 @@ pub(super) fn render_natural_sign(svg: &mut SvgBuilder, x: f64, y: f64) {
 // Tempo / direction rendering
 // ═══════════════════════════════════════════════════════════════════════
 
-pub(super) fn render_tempo_marking(svg: &mut SvgBuilder, x: f64, staff_y: f64, dir: &Direction) {
-    let ty = staff_y - 16.0;
+pub(super) fn render_tempo_marking(svg: &mut SvgBuilder, x: f64, staff_y: f64, dir: &Direction, leading_words: Option<&str>) {
+    let ty = staff_y - 18.0;
 
     let (bpm, beat_unit, dotted) = if let Some(ref metro) = dir.metronome {
         (metro.per_minute as f64, metro.beat_unit.as_str(), metro.dotted)
@@ -323,51 +364,62 @@ pub(super) fn render_tempo_marking(svg: &mut SvgBuilder, x: f64, staff_y: f64, d
         return;
     };
 
+    let mut note_x = x;
+    if let Some(words) = leading_words {
+        if !words.is_empty() {
+            svg.elements.push(format!(
+                r#"<text x="{:.1}" y="{:.1}" font-family="Georgia, 'Times New Roman', serif" font-size="13" font-weight="bold" font-style="italic" fill="{}" text-anchor="start">{}</text>"#,
+                note_x, ty + 3.0, NOTE_COLOR, escape_xml(words)
+            ));
+            note_x += words.chars().count() as f64 * 8.4 + 8.0;
+        }
+    }
+
     #[allow(unused_assignments)]
-    let mut note_end_x = x;
+    let mut note_end_x = note_x;
     match beat_unit {
         "quarter" => {
             svg.elements.push(format!(
                 "<ellipse cx=\"{:.1}\" cy=\"{:.1}\" rx=\"3.8\" ry=\"2.8\" fill=\"{}\" stroke=\"none\" transform=\"rotate(-15,{:.1},{:.1})\"/>",
-                x + 3.8, ty, NOTE_COLOR, x + 3.8, ty
+                note_x + 3.8, ty, NOTE_COLOR, note_x + 3.8, ty
             ));
-            svg.line(x + 7.0, ty, x + 7.0, ty - 16.0, NOTE_COLOR, 1.0);
-            note_end_x = x + 10.0;
+            svg.line(note_x + 7.0, ty, note_x + 7.0, ty - 16.0, NOTE_COLOR, 1.0);
+            note_end_x = note_x + 10.0;
         }
         "half" => {
             svg.elements.push(format!(
                 "<ellipse cx=\"{:.1}\" cy=\"{:.1}\" rx=\"3.8\" ry=\"2.8\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.2\" transform=\"rotate(-15,{:.1},{:.1})\"/>",
-                x + 3.8, ty, NOTE_COLOR, x + 3.8, ty
+                note_x + 3.8, ty, NOTE_COLOR, note_x + 3.8, ty
             ));
-            svg.line(x + 7.0, ty, x + 7.0, ty - 16.0, NOTE_COLOR, 1.0);
-            note_end_x = x + 10.0;
+            svg.line(note_x + 7.0, ty, note_x + 7.0, ty - 16.0, NOTE_COLOR, 1.0);
+            note_end_x = note_x + 10.0;
         }
         "eighth" => {
             svg.elements.push(format!(
                 "<ellipse cx=\"{:.1}\" cy=\"{:.1}\" rx=\"3.8\" ry=\"2.8\" fill=\"{}\" stroke=\"none\" transform=\"rotate(-15,{:.1},{:.1})\"/>",
-                x + 3.8, ty, NOTE_COLOR, x + 3.8, ty
+                note_x + 3.8, ty, NOTE_COLOR, note_x + 3.8, ty
             ));
-            svg.line(x + 7.0, ty, x + 7.0, ty - 16.0, NOTE_COLOR, 1.0);
+            svg.line(note_x + 7.0, ty, note_x + 7.0, ty - 16.0, NOTE_COLOR, 1.0);
             svg.elements.push(format!(
                 "<path d=\"M{:.1},{:.1} c 0.7,1.4 2.8,3.5 5,7 c 1.4,2.1 1.4,4.2 -0.7,5.6\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.0\"/>",
-                x + 7.0, ty - 16.0, NOTE_COLOR
+                note_x + 7.0, ty - 16.0, NOTE_COLOR
             ));
-            note_end_x = x + 14.0;
+            note_end_x = note_x + 14.0;
         }
         "whole" => {
             svg.elements.push(format!(
                 "<ellipse cx=\"{:.1}\" cy=\"{:.1}\" rx=\"4.5\" ry=\"3.0\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.5\" transform=\"rotate(-15,{:.1},{:.1})\"/>",
-                x + 4.5, ty, NOTE_COLOR, x + 4.5, ty
+                note_x + 4.5, ty, NOTE_COLOR, note_x + 4.5, ty
             ));
-            note_end_x = x + 11.0;
+            note_end_x = note_x + 11.0;
         }
         _ => {
             svg.elements.push(format!(
                 "<ellipse cx=\"{:.1}\" cy=\"{:.1}\" rx=\"3.8\" ry=\"2.8\" fill=\"{}\" stroke=\"none\" transform=\"rotate(-15,{:.1},{:.1})\"/>",
-                x + 3.8, ty, NOTE_COLOR, x + 3.8, ty
+                note_x + 3.8, ty, NOTE_COLOR, note_x + 3.8, ty
             ));
-            svg.line(x + 7.0, ty, x + 7.0, ty - 16.0, NOTE_COLOR, 1.0);
-            note_end_x = x + 10.0;
+            svg.line(note_x + 7.0, ty, note_x + 7.0, ty - 16.0, NOTE_COLOR, 1.0);
+            note_end_x = note_x + 10.0;
         }
     }
 
@@ -380,7 +432,7 @@ pub(super) fn render_tempo_marking(svg: &mut SvgBuilder, x: f64, staff_y: f64, d
     }
 
     let text = format!(" = {}", bpm as i32);
-    svg.text(note_end_x, ty + 4.0, &text, 12.0, "bold", NOTE_COLOR, "start", None);
+    svg.text(note_end_x, ty + 3.0, &text, 12.0, "bold", NOTE_COLOR, "start", None);
 }
 
 pub(super) fn render_segno(svg: &mut SvgBuilder, x: f64, staff_y: f64) {
@@ -503,16 +555,27 @@ fn render_timesig_number(svg: &mut SvgBuilder, mut x: f64, y: f64, n: i32, scale
 pub(super) fn render_harmonies(
     svg: &mut SvgBuilder, measure: &Measure,
     mx: f64, mw: f64, staff_y: f64,
+    beat_x_map: &[(f64, f64)],
 ) {
     if measure.harmonies.is_empty() {
         return;
     }
 
-    let spacing = mw / (measure.harmonies.len() as f64 + 1.0);
+    let first_x = beat_x_map.first().map_or(mx + 14.0, |b| b.1 - NOTEHEAD_RX);
+    let n = measure.harmonies.len();
+    let has_above_dynamics = measure.directions.iter().any(|d| {
+        d.dynamics.is_some() && d.placement.as_deref() != Some("below")
+    });
+    let y_extra = if has_above_dynamics { -8.0 } else { 0.0 };
 
     for (i, harmony) in measure.harmonies.iter().enumerate() {
-        let x = mx + spacing * (i as f64 + 0.5);
-        let y = staff_y + CHORD_SYMBOL_OFFSET_Y;
+        let x = if i == 0 {
+            first_x
+        } else {
+            let span = (mx + mw - first_x).max(20.0);
+            first_x + span * (i as f64 / n as f64)
+        };
+        let y = staff_y + CHORD_SYMBOL_OFFSET_Y + y_extra;
 
         let kind_str = match harmony.kind.as_str() {
             "major" => "",

@@ -73,7 +73,7 @@ pub(super) fn collect_and_render_ties_for_measure(
         let stem_up = match note.stem.as_deref() {
             Some("up") => true,
             Some("down") => false,
-            _ => note_y >= staff_y + 20.0,
+            _ => note_y > staff_y + 20.0 + 0.1,
         };
 
         let key = pitch_key(pitch);

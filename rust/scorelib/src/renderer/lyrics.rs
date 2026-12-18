@@ -5,9 +5,13 @@ use super::constants::*;
 use super::svg_builder::SvgBuilder;
 use super::beat_map::compute_note_beat_times;
 
-/// The app-bundled Latin serif font used for all non-CJK text.
+/// The app-bundled Latin serif font used for titles/headers.
 /// The app layer must register this via `@font-face` in its WebView HTML.
 pub(super) const LATIN_FONT_STACK: &str = "Edwin, Georgia, serif";
+
+/// Regular-weight Latin serif stack for lyrics (avoids falling back to bundled Edwin-Bold
+/// when Edwin-Regular is not present, matching MuseScore's regular-weight lyrics).
+pub(super) const LYRICS_LATIN_FONT_STACK: &str = "Georgia, 'Times New Roman', serif";
 
 /// The CJK font stack used for all Chinese/Japanese/Korean text.
 /// Prefers Kaiti / Songti (traditional music-engraving look on Apple platforms),
@@ -44,13 +48,13 @@ pub(super) fn font_for_text(text: &str) -> &'static str {
 // ── Lyrics constants ────────────────────────────────────────────────
 
 pub(super) const LYRICS_COLOR: &str = "#000000";
-pub(super) const LYRICS_FONT_SIZE: f64 = 13.0;
-pub(super) const LYRICS_FONT_SIZE_CJK: f64 = 15.5;
-pub(super) const LYRICS_PAD_BELOW: f64 = 16.0;
+pub(super) const LYRICS_FONT_SIZE: f64 = 11.5;
+pub(super) const LYRICS_FONT_SIZE_CJK: f64 = 13.5;
+pub(super) const LYRICS_PAD_BELOW: f64 = 14.0;
 pub(super) const LYRICS_LINE_HEIGHT: f64 = 16.0;
 /// Line height between lyric verses when using CJK font (larger font needs more vertical space).
-pub(super) const LYRICS_LINE_HEIGHT_CJK: f64 = 19.5;
-pub(super) const LYRICS_MIN_Y_BELOW_STAFF: f64 = 54.0;
+pub(super) const LYRICS_LINE_HEIGHT_CJK: f64 = 17.5;
+pub(super) const LYRICS_MIN_Y_BELOW_STAFF: f64 = 50.0;
 /// When lyrics are positioned from note (e.g. jianpu), vertical distance below the note to the lyric baseline.
 pub(super) const LYRICS_BELOW_NOTE_OFFSET: f64 = 28.0;
 pub(super) const DIRECTION_WORDS_HEIGHT: f64 = 18.0;
@@ -236,7 +240,7 @@ pub(super) fn measure_lowest_note_y(
                 let stem_down = match note.stem.as_deref() {
                     Some("down") => true,
                     Some("up") => false,
-                    _ => note_y < staff_y + 20.0,
+                    _ => note_y <= staff_y + 20.0 + 0.1,
                 };
                 if stem_down {
                     let stem_bottom = note_y + STEM_LENGTH;
@@ -273,7 +277,7 @@ pub(super) fn measure_highest_note_y(
                 let stem_up = match note.stem.as_deref() {
                     Some("up") => true,
                     Some("down") => false,
-                    _ => note_y >= staff_y + 20.0,
+                    _ => note_y > staff_y + 20.0 + 0.1,
                 };
                 if stem_up {
                     let stem_top = note_y - STEM_LENGTH;
@@ -416,6 +420,7 @@ pub(super) fn render_lyrics(
     staff_filter: Option<i32>,
     note_y_positions: Option<&[f64]>,
     plan: Option<(&PartLyricPlan, usize)>,
+    measure_right_x: f64,
 ) {
     for (i, note) in measure.notes.iter().enumerate() {
         if let Some(sf) = staff_filter {
@@ -453,19 +458,14 @@ pub(super) fn render_lyrics(
             };
             let lyric_y = ly + verse_offset;
 
-            let display_text = match lyric.syllabic.as_deref() {
-                Some("begin") | Some("middle") => format!("{} -", lyric.text),
-                _ => lyric.text.clone(),
-            };
+            let is_cjk = has_cjk(&lyric.text);
+            let family = if is_cjk { CJK_FONT_STACK } else { LYRICS_LATIN_FONT_STACK };
+            let font_size = if is_cjk { LYRICS_FONT_SIZE_CJK } else { LYRICS_FONT_SIZE };
 
-            let family = font_for_text(&lyric.text);
-            let font_size = if has_cjk(&lyric.text) { LYRICS_FONT_SIZE_CJK } else { LYRICS_FONT_SIZE };
-
-            // Every lyric (English, Chinese, staff or jianpu) is centered under its note.
-            // The browser measures the real glyph width, so no width estimate is needed here.
+            // Every syllable is centered under its note without appending " -".
             svg.styled_text(
                 center_x, lyric_y,
-                &display_text,
+                &lyric.text,
                 font_size,
                 "normal",
                 LYRICS_COLOR,
@@ -474,6 +474,47 @@ pub(super) fn render_lyrics(
                 None,
                 Some("middle"),
             );
+
+            // For "begin" / "middle" syllables, place a standalone hyphen centered in the gap
+            // between this syllable and the next syllable of the same voice & verse.
+            if matches!(lyric.syllabic.as_deref(), Some("begin") | Some("middle")) {
+                let my_staff = note.staff.unwrap_or(1);
+                let my_voice = note.voice.unwrap_or(1);
+                let my_num = lyric.number.max(1);
+                let my_half_w = estimate_text_width(&lyric.text, font_size) / 2.0;
+
+                let mut next_edge: Option<f64> = None;
+                for j in (i + 1)..measure.notes.len().min(note_positions.len()) {
+                    let nn = &measure.notes[j];
+                    if nn.staff.unwrap_or(1) != my_staff || nn.voice.unwrap_or(1) != my_voice {
+                        continue;
+                    }
+                    if let Some(nl) = nn.lyrics.iter().find(|l| l.number.max(1) == my_num) {
+                        let next_sz = if has_cjk(&nl.text) { LYRICS_FONT_SIZE_CJK } else { LYRICS_FONT_SIZE };
+                        let next_half_w = estimate_text_width(&nl.text, next_sz) / 2.0;
+                        next_edge = Some(note_positions[j] - next_half_w);
+                        break;
+                    }
+                }
+                let left_edge = center_x + my_half_w;
+                let right_edge = next_edge.unwrap_or(measure_right_x);
+                let hyphen_x = if right_edge > left_edge + 2.0 {
+                    (left_edge + right_edge) / 2.0
+                } else {
+                    left_edge + 3.0
+                };
+                svg.styled_text(
+                    hyphen_x, lyric_y,
+                    "-",
+                    font_size,
+                    "normal",
+                    LYRICS_COLOR,
+                    "middle",
+                    Some(family),
+                    None,
+                    Some("middle"),
+                );
+            }
         }
     }
 }

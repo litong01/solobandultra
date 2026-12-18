@@ -20,6 +20,23 @@ const GRACE_FLAG_GLYPH_SCALE: f64 = FLAG_GLYPH_SCALE * GRACE_SCALE;
 /// without a gap (matching MuseScore).
 const SECOND_COLLISION_OFFSET_X: f64 = NOTEHEAD_RX * 2.0 - 1.5;
 
+/// Standard engraving stem direction for a note or chord spanning `[min_y, max_y]`:
+/// - Honors explicit MusicXML `<stem>` when present.
+/// - Otherwise compares distance of the outermost noteheads from the middle staff line;
+///   ties (including a single note on the middle line) break **down** (matching MuseScore / Gould).
+pub(super) fn stem_up_for_range(stem_attr: Option<&str>, min_y: f64, max_y: f64, staff_y: f64) -> bool {
+    match stem_attr {
+        Some("up") => true,
+        Some("down") => false,
+        _ => {
+            let mid = staff_y + 20.0;
+            let above_dist = mid - min_y; // > 0 when above middle line
+            let below_dist = max_y - mid; // > 0 when below middle line
+            below_dist > above_dist + 0.1
+        }
+    }
+}
+
 /// Compute `(notehead_xs, stem_xs)` for all notes in `measure`, starting from the beat map
 /// and applying standard engraving horizontal offsets when simultaneous notes on the same
 /// staff are a diatonic second apart (5.0 px vertical distance) or share a unison with
@@ -53,7 +70,6 @@ pub(super) fn compute_note_x_positions_with_collision_offsets(
         y: f64,
         is_whole: bool,
         is_filled: bool,
-        stem_up: bool,
     }
 
     // Group simultaneous pitched, non-grace, non-rest notes on this staff by musical beat time
@@ -69,11 +85,6 @@ pub(super) fn compute_note_x_positions_with_collision_offsets(
         let y = staff_y + pitch_to_staff_y(pitch, clef, transpose_octave);
         let is_whole = note.note_type.as_deref() == Some("whole");
         let is_filled = is_filled_note(note.note_type.as_deref());
-        let stem_up = match note.stem.as_deref() {
-            Some("up") => true,
-            Some("down") => false,
-            _ => y >= staff_y + 20.0,
-        };
         let beat = beat_times.get(i).copied().unwrap_or(0.0);
         let beat_bucket = (beat * 1000.0).round() as i64;
         buckets.entry(beat_bucket).or_default().push(NoteEntry {
@@ -82,7 +93,6 @@ pub(super) fn compute_note_x_positions_with_collision_offsets(
             y,
             is_whole,
             is_filled,
-            stem_up,
         });
     }
 
@@ -98,7 +108,14 @@ pub(super) fn compute_note_x_positions_with_collision_offsets(
         // 1. Within-voice chord seconds (only shifts notehead_xs, keeps stem_xs on the column).
         for v_notes in by_voice.values() {
             if v_notes.len() < 2 { continue; }
-            let stem_up = v_notes[0].stem_up;
+            let v_min_y = v_notes.iter().map(|n| n.y).fold(f64::INFINITY, f64::min);
+            let v_max_y = v_notes.iter().map(|n| n.y).fold(f64::NEG_INFINITY, f64::max);
+            let stem_up = stem_up_for_range(
+                measure.notes[v_notes[0].idx].stem.as_deref(),
+                v_min_y,
+                v_max_y,
+                staff_y,
+            );
             let mut sorted = v_notes.clone();
             if stem_up {
                 // Up-stem: walk bottom-to-top (largest y to smallest y); upper note of a 2nd shifts right.
@@ -253,7 +270,11 @@ pub(super) fn render_notes(
             svg.notehead(nx, note_y, filled);
 
             if note.dot {
-                svg.circle(nx + NOTEHEAD_RX + 4.0, note_y - 1.5, 1.8, NOTE_COLOR);
+                // Standard engraving: a dot on a staff/ledger line shifts up into the space above.
+                let half_steps = ((note_y - staff_y) / (STAFF_LINE_SPACING / 2.0)).round() as i32;
+                let on_line = half_steps % 2 == 0;
+                let dot_y = if on_line { note_y - 4.5 } else { note_y };
+                svg.circle(nx + NOTEHEAD_RX + 4.0, dot_y, 1.8, NOTE_COLOR);
             }
 
             if let Some(ref acc) = note.accidental {
@@ -269,12 +290,6 @@ pub(super) fn render_notes(
                     b.beam_type == "begin" || b.beam_type == "continue" || b.beam_type == "end");
 
                 if !in_beam {
-                    let stem_up = match note.stem.as_deref() {
-                        Some("up") => true,
-                        Some("down") => false,
-                        _ => note_y >= staff_y + 20.0,
-                    };
-
                     // Find the y-range of all chord notes that follow this principal note
                     let mut min_y = note_y; // topmost (smallest y)
                     let mut max_y = note_y; // bottommost (largest y)
@@ -290,6 +305,8 @@ pub(super) fn render_notes(
                             if cy > max_y { max_y = cy; }
                         }
                     }
+
+                    let stem_up = stem_up_for_range(note.stem.as_deref(), min_y, max_y, staff_y);
 
                     let flag_count = note.note_type.as_deref().map_or(0, |nt| match nt {
                         "eighth" => 1,
@@ -687,7 +704,7 @@ fn render_beam_group(
         return;
     }
 
-    struct BeamNote { x: f64, note_y: f64, min_y: f64, max_y: f64, stem_x: f64 }
+    struct BeamNote { x: f64, min_y: f64, max_y: f64, stem_x: f64 }
     let mut notes: Vec<BeamNote> = Vec::new();
 
     for &idx in group {
@@ -707,20 +724,16 @@ fn render_beam_group(
                     if cy > max_y { max_y = cy; }
                 }
             }
-            notes.push(BeamNote { x: nx, note_y, min_y, max_y, stem_x: 0.0 });
+            notes.push(BeamNote { x: nx, min_y, max_y, stem_x: 0.0 });
         }
     }
     if notes.len() < 2 { return; }
 
-    let avg_y: f64 = notes.iter().map(|n| n.note_y).sum::<f64>() / notes.len() as f64;
-    let middle_line = staff_y + 20.0;
+    let group_min_y = notes.iter().map(|n| n.min_y).fold(f64::INFINITY, f64::min);
+    let group_max_y = notes.iter().map(|n| n.max_y).fold(f64::NEG_INFINITY, f64::max);
 
     let first_note = &measure.notes[group[0]];
-    let stem_up = match first_note.stem.as_deref() {
-        Some("up") => true,
-        Some("down") => false,
-        _ => avg_y >= middle_line,
-    };
+    let stem_up = stem_up_for_range(first_note.stem.as_deref(), group_min_y, group_max_y, staff_y);
 
     for n in &mut notes {
         n.stem_x = if stem_up { n.x + NOTEHEAD_RX - 1.0 } else { n.x - NOTEHEAD_RX + 1.0 };
@@ -728,34 +741,57 @@ fn render_beam_group(
 
     let (first_anchor, last_anchor, first_x, last_x) = match (notes.first(), notes.last()) {
         (Some(a), Some(b)) => (
-            if stem_up { a.max_y } else { a.min_y },
-            if stem_up { b.max_y } else { b.min_y },
+            if stem_up { a.min_y } else { a.max_y },
+            if stem_up { b.min_y } else { b.max_y },
             a.stem_x,
             b.stem_x,
         ),
         _ => return,
     };
+
+    // Standard engraving: flatten concave beam contours (interior note extends past both endpoints),
+    // and cap beam rise to 1.5 staff spaces with a gentle max slope (matching MuseScore).
+    let is_concave = notes.len() >= 3 && notes[1..notes.len() - 1].iter().any(|n| {
+        if stem_up {
+            n.min_y < first_anchor.min(last_anchor) - 0.5
+        } else {
+            n.max_y > first_anchor.max(last_anchor) + 0.5
+        }
+    });
+
     let first_stem_end = if stem_up { first_anchor - STEM_LENGTH }
                          else { first_anchor + STEM_LENGTH };
     let last_stem_end  = if stem_up { last_anchor - STEM_LENGTH }
                          else { last_anchor + STEM_LENGTH };
     let beam_dx = last_x - first_x;
 
-    let slope = if beam_dx.abs() > 0.1 {
-        ((last_stem_end - first_stem_end) / beam_dx).clamp(-0.5, 0.5)
-    } else { 0.0 };
-    let beam_y = |sx: f64| first_stem_end + slope * (sx - first_x);
+    let slope = if is_concave || beam_dx.abs() <= 0.1 {
+        0.0
+    } else {
+        let max_rise = 1.5 * STAFF_LINE_SPACING;
+        let clamped_dy = (last_stem_end - first_stem_end).clamp(-max_rise, max_rise);
+        (clamped_dy / beam_dx).clamp(-0.22, 0.22)
+    };
+    let mid_beam_y = (first_stem_end + last_stem_end) / 2.0;
+    let mid_beam_x = (first_x + last_x) / 2.0;
+    let beam_y = |sx: f64| mid_beam_y + slope * (sx - mid_beam_x);
 
     let min_stem = 18.0;
     let mut beam_shift = 0.0_f64;
     for n in &notes {
-        // Use the outermost notehead for min-stem check
-        let anchor_y = if stem_up { n.max_y } else { n.min_y };
+        // Use the notehead closest to the beam for min-stem clearance.
+        let near_y = if stem_up { n.min_y } else { n.max_y };
         let by = beam_y(n.stem_x) + beam_shift;
-        let stem_len = (anchor_y - by).abs();
-        if stem_len < min_stem {
-            let needed = min_stem - stem_len;
-            if stem_up { beam_shift -= needed; } else { beam_shift += needed; }
+        if stem_up {
+            let clearance = near_y - by;
+            if clearance < min_stem {
+                beam_shift -= min_stem - clearance;
+            }
+        } else {
+            let clearance = by - near_y;
+            if clearance < min_stem {
+                beam_shift += min_stem - clearance;
+            }
         }
     }
 

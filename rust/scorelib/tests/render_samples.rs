@@ -262,12 +262,13 @@ fn render_two_voices_lyrics_stack_and_shared_words_print_once() {
     let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
     let svg = scorelib::render_score_to_svg(&score, Some(700.0), None, false, 0);
 
-    // Shared syllables print once (soprano's copy wins).
-    assert_eq!(svg.matches("Glo -").count(), 1, "shared 'Glo' should print once");
+    // Shared syllables print once (soprano's copy wins); hyphens render as centered `-` between syllables.
+    assert_eq!(svg.matches(">Glo<").count(), 1, "shared 'Glo' should print once");
     assert_eq!(svg.matches(">ry<").count(), 1, "shared 'ry' should print once");
     assert_eq!(svg.matches(">Lord<").count(), 1, "shared 'Lord' should print once");
     // Each voice's own words print once.
-    assert_eq!(svg.matches("Praise -").count(), 1);
+    assert_eq!(svg.matches(">Praise<").count(), 1);
+    assert_eq!(svg.matches(">-<").count(), 2, "centered hyphens should render for Glo-ry and Praise-be");
     assert_eq!(svg.matches(">a-<").count(), 1);
     assert_eq!(svg.matches(">bove<").count(), 1);
 
@@ -279,7 +280,7 @@ fn render_two_voices_lyrics_stack_and_shared_words_print_once() {
         let rest = &tail[y_at..];
         rest[..rest.find('"').unwrap()].parse().unwrap()
     };
-    let praise_y = y_of("Praise -");
+    let praise_y = y_of(">Praise<");
     let alto_y = y_of(">a-<");
     assert!(alto_y > praise_y, "alto line ({alto_y}) should sit below soprano verse 2 ({praise_y})");
 }
@@ -583,6 +584,26 @@ fn render_unbreakable_svg() {
     std::fs::write(&out_phone, &svg_phone).expect("Failed to write unbreakable-phone.svg");
 
     println!("✓ Rendered unbreakable.svg ({} bytes, phone {} bytes)", svg.len(), svg_phone.len());
+}
+
+#[test]
+fn render_lord_in_his_holy_temple_jianpu() {
+    let path = sheetmusic_dir().join("主在圣殿中.mxl");
+    let score = parse_file(&path).expect("Failed to parse 主在圣殿中.mxl");
+    let svg = render_score_to_svg(&score, Some(820.0), None, true, 0);
+    let out = output_dir().join("lord-in-his-holy-temple-jianpu.svg");
+    std::fs::write(&out, &svg).expect("write svg");
+    assert!(svg.starts_with("<svg"));
+    // Measure 5 has eighth notes in all 4 stacked SATB voices (Soprano, Alto, Tenor, Bass);
+    // each voice must get its own eighth-note underline (stroke-width="1.5").
+    let underline_count = svg
+        .lines()
+        .filter(|l| l.contains("<line ") && l.contains(r#"stroke-width="1.5""#))
+        .count();
+    assert!(
+        underline_count >= 4,
+        "expected at least 4 eighth-note underlines (one per stacked SATB voice in M5), got {underline_count}"
+    );
 }
 
 /// On a grand-staff part (2 staves), lyrics attached to staff 1 must render between staff 1

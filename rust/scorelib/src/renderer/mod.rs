@@ -399,6 +399,34 @@ pub fn render_score_to_svg(
                         sys_prefix_x, top_y, sys_prefix_x, bottom_y,
                         BARLINE_COLOR, BARLINE_WIDTH,
                     );
+                    // Group consecutive vocal parts (Soprano, Alto, Tenor, Bass, Voice, Choir)
+                    // with a classic winged choral bracket `[`, matching MuseScore.
+                    let is_vocal = |pi: &PartStaffInfo| -> bool {
+                        let name = score_for_render.parts[pi.part_idx].name.to_lowercase();
+                        name.contains("soprano")
+                            || name.contains("alto")
+                            || name.contains("tenor")
+                            || name.contains("bass")
+                            || name.contains("voice")
+                            || name.contains("vocal")
+                            || name.contains("choir")
+                            || name.contains("chorus")
+                    };
+                    let mut idx = 0;
+                    while idx < system.parts.len() {
+                        if is_vocal(&system.parts[idx]) {
+                            let start = idx;
+                            while idx + 1 < system.parts.len() && is_vocal(&system.parts[idx + 1]) {
+                                idx += 1;
+                            }
+                            if idx > start {
+                                let b_top = system_y + system.parts[start].y_offset;
+                                let b_bot = system_y + system.parts[idx].y_offset + system.parts[idx].staves_height;
+                                render_bracket(&mut svg, sys_prefix_x, b_top, b_bot);
+                            }
+                        }
+                        idx += 1;
+                    }
                 }
             }
         }
@@ -409,10 +437,10 @@ pub fn render_score_to_svg(
             if measure_num > 1 {
                 if let Some(first_part) = system.parts.first() {
                     let top_staff_y = system_y + first_part.y_offset;
-                    let color = "#555555";
+                    let color = "#222222";
                     svg.elements.push(format!(
-                        "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"15\" font-style=\"italic\" fill=\"{}\" text-anchor=\"start\">{}</text>",
-                        sys_prefix_x - 10.0, top_staff_y - 8.0, color, measure_num
+                        "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"Georgia, 'Times New Roman', serif\" font-size=\"15\" font-style=\"italic\" fill=\"{}\" text-anchor=\"start\">{}</text>",
+                        sys_prefix_x + 2.0, top_staff_y - 10.0, color, measure_num
                     ));
                 }
             }
@@ -573,6 +601,8 @@ pub fn render_score_to_svg(
                             stem_up: start.stem_up,
                             placement: start.placement.clone(),
                             staff_y,
+                            interior_min_y: staff_y + y_offset,
+                            interior_max_y: staff_y + y_offset,
                         });
                     }
                 }
@@ -724,17 +754,24 @@ pub fn render_score_to_svg(
                         let mut below_word_idx: usize = 0;
                         let mut above_word_idx: usize = 0;
                         for dir in &measure.directions {
-                            if dir.sound_tempo.is_some() || dir.metronome.is_some() {
-                                // On the first measure of the first system render the
-                                // tempo label inside the instrument-prefix band so it
-                                // sits above the instrument name and does not crowd
-                                // the first barline.
-                                let tempo_x = if sys_idx == 0 && mi_in_sys == 0 {
-                                    PAGE_MARGIN_LEFT + 5.0
+                            let has_tempo = dir.sound_tempo.is_some() || dir.metronome.is_some();
+                            let combined_tempo_words = if has_tempo
+                                && dir.placement.as_deref() != Some("below")
+                            {
+                                dir.words.as_deref().filter(|w| !w.is_empty() && !is_jump_text(w))
+                            } else {
+                                None
+                            };
+
+                            if has_tempo {
+                                // Combine tempo words (e.g. "Maestoso") and metronome ("♩ = 96")
+                                // cleanly above the time signature / measure start, matching MuseScore.
+                                let tempo_x = if sys_idx == 0 && mi_in_sys == 0 && !use_jianpu {
+                                    sys_prefix_x + CLEF_SPACE
                                 } else {
                                     mx + 4.0
                                 };
-                                render_tempo_marking(&mut svg, tempo_x, staff_y, dir);
+                                render_tempo_marking(&mut svg, tempo_x, staff_y, dir, combined_tempo_words);
                             }
                             if dir.segno {
                                 render_segno(&mut svg, mx + 6.0, staff_y);
@@ -744,6 +781,9 @@ pub fn render_score_to_svg(
                             }
 
                             if let Some(ref text) = dir.words {
+                                if combined_tempo_words.is_some() {
+                                    continue;
+                                }
                                 let is_jump = is_jump_text(text);
                                 let is_below = dir.placement.as_deref() == Some("below");
                                 let line_idx = if is_below { below_word_idx } else { above_word_idx };
@@ -759,16 +799,17 @@ pub fn render_score_to_svg(
 
                     // Dynamics (on top staff of any part that has them)
                     if display_idx == 0 {
+                        let dyn_x = ml.beat_x_map.first().map_or(mx + 14.0, |b| b.1);
                         for dir in &measure.directions {
                             if let Some(ref dyn_str) = dir.dynamics {
-                                render_dynamics(&mut svg, mx + 4.0, staff_y, dyn_str, dir.placement.as_deref());
+                                render_dynamics(&mut svg, dyn_x, staff_y, dyn_str, dir.placement.as_deref());
                             }
                         }
                     }
 
                     // Chord symbols (on top staff of any part that has harmonies)
                     if display_idx == 0 && !measure.harmonies.is_empty() {
-                        render_harmonies(&mut svg, measure, mx, mw, staff_y);
+                        render_harmonies(&mut svg, measure, mx, mw, staff_y, &ml.beat_x_map);
                     }
 
                     let staff_filter = Some(staff_num as i32);
@@ -907,6 +948,7 @@ pub fn render_score_to_svg(
                         lyrics_y, staff_filter,
                         None,
                         Some((&part_info.lyric_plan, ml.measure_idx)),
+                        mx + mw,
                     );
                 }
 
@@ -933,11 +975,13 @@ pub fn render_score_to_svg(
             });
 
             if !has_special_right_barline {
-                if let (Some(first_part), Some(last_part)) = (system.parts.first(), system.parts.last()) {
-                    let top_y = system_y + first_part.y_offset;
-                    let bottom_y = system_y
-                        + last_part.y_offset
-                        + last_part.staves_height;
+                // Draw right barlines per part (connecting staves within a grand staff like Piano RH+LH,
+                // while leaving clean white space between unrelated parts and behind lyrics, matching MuseScore).
+                // On the final measure of a system, draw the barline per part as well (the leftmost system
+                // barline already unifies the whole system).
+                for part_info in &system.parts {
+                    let top_y = system_y + part_info.y_offset;
+                    let bottom_y = top_y + part_info.staves_height;
                     svg.line(mx + mw, top_y, mx + mw, bottom_y, BARLINE_COLOR, BARLINE_WIDTH);
                 }
             }

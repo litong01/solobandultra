@@ -23,6 +23,9 @@ pub(super) struct SlurStart {
     pub(super) stem_up: bool,
     pub(super) placement: Option<String>,
     pub(super) staff_y: f64,
+    /// Extreme interior notehead y coordinates seen while this slur is open (for collision avoidance).
+    pub(super) interior_min_y: f64,
+    pub(super) interior_max_y: f64,
 }
 
 /// Collect slur positions for all notes in a single measure/staff and
@@ -65,7 +68,7 @@ pub(super) fn collect_and_render_slurs_for_measure(
             if note.staff.unwrap_or(1) != sf { continue; }
         }
 
-        if note.slurs.is_empty() || note.rest { continue; }
+        if note.rest { continue; }
 
         let nx = note_positions[i];
 
@@ -74,12 +77,23 @@ pub(super) fn collect_and_render_slurs_for_measure(
             let su = match note.stem.as_deref() {
                 Some("up") => true,
                 Some("down") => false,
-                _ => ny >= staff_y + 20.0,
+                _ => ny > staff_y + 20.0 + 0.1,
             };
             (ny, su)
         } else {
             (staff_y + 20.0, true)
         };
+
+        // Record this note's vertical extent against any currently open slurs so their curves
+        // arch clear of interior noteheads instead of slicing through them.
+        if !note.grace {
+            for open in open_slurs.values_mut() {
+                if note_y < open.interior_min_y { open.interior_min_y = note_y; }
+                if note_y > open.interior_max_y { open.interior_max_y = note_y; }
+            }
+        }
+
+        if note.slurs.is_empty() { continue; }
 
         let mut sorted_events: Vec<&crate::model::SlurEvent> = note.slurs.iter().collect();
         sorted_events.sort_by(|a, b| {
@@ -103,6 +117,8 @@ pub(super) fn collect_and_render_slurs_for_measure(
                         stem_up,
                         placement: effective_placement,
                         staff_y,
+                        interior_min_y: note_y,
+                        interior_max_y: note_y,
                     });
                 }
                 "stop" => {
@@ -143,8 +159,20 @@ fn render_slur(
     let ey = end_y + y_dir * SLUR_NOTEHEAD_Y_OFFSET;
 
     let dx = (ex - sx).abs().max(1.0);
-    let height = (dx * SLUR_HEIGHT_FACTOR).clamp(SLUR_MIN_HEIGHT, SLUR_MAX_HEIGHT);
+    let base_height = (dx * SLUR_HEIGHT_FACTOR).clamp(SLUR_MIN_HEIGHT, SLUR_MAX_HEIGHT);
     let mid_y = (sy + ey) / 2.0;
+
+    // Lift the control points if interior notes protrude toward the slur side.
+    // For a symmetric cubic bezier with cp_y = mid_y + y_dir * h, the curve's midpoint
+    // reaches mid_y + 0.75 * y_dir * h, so solve for h to clear the extreme interior note.
+    let needed_height = if above {
+        let target_apex = start.interior_min_y - 9.0;
+        ((mid_y - target_apex) / 0.75).max(base_height)
+    } else {
+        let target_apex = start.interior_max_y + 9.0;
+        ((target_apex - mid_y) / 0.75).max(base_height)
+    };
+    let height = needed_height.min(SLUR_MAX_HEIGHT * 1.8);
 
     let cp1x = sx + dx * 0.25;
     let cp1y = mid_y + y_dir * height;
@@ -211,6 +239,8 @@ pub(super) fn collect_and_render_slurs_for_measure_jianpu(
                         stem_up: false,
                         placement: Some("above".to_string()),
                         staff_y,
+                        interior_min_y: note_y,
+                        interior_max_y: note_y,
                     });
                 }
                 "stop" => {

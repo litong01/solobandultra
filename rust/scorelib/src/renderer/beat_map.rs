@@ -241,9 +241,22 @@ pub(super) fn compute_beat_x_map(
 
     let min_gap = min_note_spacing_override.unwrap_or(MIN_NOTE_SPACING);
 
+    // Non-linear duration weighting (power-law w(d) = d^0.62, matching MuseScore / Gould):
+    // short notes (8ths, 16ths) get comfortable breathing room while long notes (halves, wholes)
+    // don't create excessive empty voids.
+    let dur_weight = |dt: f64| -> f64 { dt.max(0.0625).powf(0.62) };
+    let last_beat = unique_beats.last().copied().unwrap_or(0.0);
+    let trailing_dt = (total_q - last_beat).max(0.0625);
+    let mut weights: Vec<f64> = Vec::with_capacity(n);
     for i in 1..n {
-        // Proportional distance based on duration fraction
-        let prop_dist = ((unique_beats[i] - unique_beats[i - 1]) / total_q) * usable_width;
+        weights.push(dur_weight(unique_beats[i] - unique_beats[i - 1]));
+    }
+    weights.push(dur_weight(trailing_dt));
+    let total_weight: f64 = weights.iter().sum::<f64>().max(0.001);
+
+    for i in 1..n {
+        // Non-linear proportional distance based on duration weight
+        let prop_dist = (weights[i - 1] / total_weight) * usable_width;
 
         // Lyrics minimum spacing (if applicable)
         let lyrics_dist = match (event_at(unique_beats[i - 1]), event_at(unique_beats[i])) {
@@ -260,8 +273,7 @@ pub(super) fn compute_beat_x_map(
 
     // Trailing gap: space after the last note to the measure's right edge.
     // When max_trailing_fraction is set (jianpu only), cap to avoid huge empty space when the last note is early.
-    let last_beat = unique_beats.last().copied().unwrap_or(0.0);
-    let trailing_prop = ((total_q - last_beat) / total_q) * usable_width;
+    let trailing_prop = (weights[n - 1] / total_weight) * usable_width;
     let trailing_min = min_trailing_gap.unwrap_or(MIN_NOTE_SPACING);
     let last_lyric_right = event_at(last_beat).map_or(0.0, |ev| ev.text_width / 2.0);
     let trailing_floor = trailing_min.max(last_lyric_right);

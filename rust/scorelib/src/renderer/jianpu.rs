@@ -401,15 +401,16 @@ fn draw_jianpu_dash(svg: &mut SvgBuilder, dash_x: f64, y: f64, font_size: f64) {
     svg.line(dash_x - half, y, dash_x + half, y, NOTE_COLOR, (1.8 * s).max(1.0));
 }
 
-/// Uniform font size and vertical step for a vertically stacked jianpu chord of `count` notes.
-/// Keeps numeral size consistent across single notes and chords, matching printed jianpu scores.
+/// Uniform font size and vertical step for a vertically stacked jianpu chord/polyphony of `count` notes.
+/// Keeps numeral size consistent across single notes and chords, matching printed jianpu scores,
+/// with enough vertical clearance for per-voice underlines and octave dots.
 fn jianpu_chord_layout(count: usize) -> (f64, f64) {
     let step = if count <= 1 {
         0.0
     } else if count <= 3 {
-        24.0
+        28.0
     } else {
-        22.0
+        24.0
     };
     (JIANPU_FONT_SIZE, step)
 }
@@ -599,10 +600,13 @@ pub(super) fn render_jianpu_measure(
     // secondary-voice rests that fall while a pitched note on the same staff is already sustaining.
     let note_beats = super::beat_map::compute_note_beat_times(&measure.notes, divisions);
 
-    // Render each primary-voice note/chord/rest as SVG marks + serif digit; collect underline spans for beaming.
+    // Render each note/chord/rest as SVG marks + serif digit; collect underline spans per voice
+    // so stacked polyphonic voices (e.g. Soprano + Alto on one staff) each get their own duration
+    // underlines rather than only underlining the bottommost voice.
     const X_EPS: f64 = 0.5;
     let mut current_slot_index: f64 = 0.0;
-    let mut underline_items: Vec<(f64, u8, f64)> = Vec::new();
+    let mut underline_items_by_voice: std::collections::BTreeMap<i32, Vec<(f64, u8, f64)>> =
+        std::collections::BTreeMap::new();
     let mut i = 0;
     while i < measure.notes.len() {
         let note = &measure.notes[i];
@@ -679,7 +683,10 @@ pub(super) fn render_jianpu_measure(
             let (underlines, dot, dashes) = duration_to_jianpu(duration_quarters, lead_rest.dot);
             let slot_count = slot_count_for_duration(duration_quarters);
             draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, dot);
-            underline_items.push((nx, underlines, jianpu_center_y + JIANPU_FONT_SIZE * 0.48));
+            underline_items_by_voice
+                .entry(lead_rest.voice.unwrap_or(TOP_VOICE))
+                .or_default()
+                .push((nx, underlines, jianpu_center_y + JIANPU_FONT_SIZE * 0.48));
             for k in 0..dashes {
                 let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
@@ -715,7 +722,10 @@ pub(super) fn render_jianpu_measure(
 
         if pitched_notes.is_empty() {
             draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, suffix_dot);
-            underline_items.push((nx, underlines, jianpu_center_y + JIANPU_FONT_SIZE * 0.48));
+            underline_items_by_voice
+                .entry(lead.voice.unwrap_or(TOP_VOICE))
+                .or_default()
+                .push((nx, underlines, jianpu_center_y + JIANPU_FONT_SIZE * 0.48));
             for k in 0..suffix_dashes {
                 let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
@@ -723,20 +733,32 @@ pub(super) fn render_jianpu_measure(
         } else {
             let count = pitched_notes.len();
             let (font_size, step) = jianpu_chord_layout(count);
-            let mut max_bottom_y = jianpu_center_y + font_size * 0.48;
+            // For same-voice chords, underline only the lowest note of that voice;
+            // for distinct stacked voices (e.g. Soprano + Alto), underline each voice independently
+            // using its own note duration and dot.
+            let mut last_idx_for_voice: std::collections::HashMap<i32, usize> =
+                std::collections::HashMap::new();
+            for (idx, pn) in pitched_notes.iter().enumerate() {
+                last_idx_for_voice.insert(pn.voice.unwrap_or(TOP_VOICE), idx);
+            }
             for (idx, pn) in pitched_notes.iter().enumerate() {
                 let ny = jianpu_center_y + (idx as f64 - (count - 1) as f64 / 2.0) * step;
-                let is_bottom = idx + 1 == count;
+                let voice = pn.voice.unwrap_or(TOP_VOICE);
+                let is_voice_bottom = last_idx_for_voice.get(&voice).copied() == Some(idx);
+                let pn_dur_q = pn.duration as f64 / div;
+                let (pn_underlines, pn_dot, _) = duration_to_jianpu(pn_dur_q, pn.dot);
                 if let Some(ref pitch) = pn.pitch {
                     let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
-                    let note_underlines = if is_bottom { underlines } else { 0 };
-                    draw_jianpu_note(svg, nx, ny, font_size, digit, octave_dots, accidental, note_underlines, suffix_dot);
+                    let note_underlines = if is_voice_bottom { pn_underlines } else { 0 };
+                    draw_jianpu_note(svg, nx, ny, font_size, digit, octave_dots, accidental, note_underlines, pn_dot);
                 }
-                if is_bottom {
-                    max_bottom_y = ny + font_size * 0.48;
+                if is_voice_bottom {
+                    underline_items_by_voice
+                        .entry(voice)
+                        .or_default()
+                        .push((nx, pn_underlines, ny + font_size * 0.48));
                 }
             }
-            underline_items.push((nx, underlines, max_bottom_y));
             for k in 0..suffix_dashes {
                 let dash_x = slot_x(current_slot_index + 1.0 + k as f64);
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
@@ -782,5 +804,7 @@ pub(super) fn render_jianpu_measure(
         i += 1;
     }
 
-    draw_jianpu_underlines(svg, &underline_items, JIANPU_FONT_SIZE);
+    for items in underline_items_by_voice.values() {
+        draw_jianpu_underlines(svg, items, JIANPU_FONT_SIZE);
+    }
 }

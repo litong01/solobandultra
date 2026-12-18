@@ -9,9 +9,9 @@ pub(super) const PAGE_MARGIN_TOP: f64 = 30.0;
 // ── Staff dimensions ────────────────────────────────────────────────
 pub(super) const STAFF_LINE_SPACING: f64 = 10.0; // distance between staff lines
 pub(super) const STAFF_HEIGHT: f64 = 40.0; // 5 lines, 4 spaces
-pub(super) const SYSTEM_SPACING: f64 = 72.0; // vertical space between systems
-pub(super) const GRAND_STAFF_GAP: f64 = 46.0; // vertical gap between staves in a grand staff
-pub(super) const PART_GAP: f64 = 52.0; // vertical gap between different parts/instruments
+pub(super) const SYSTEM_SPACING: f64 = 52.0; // vertical space between systems
+pub(super) const GRAND_STAFF_GAP: f64 = 38.0; // vertical gap between staves in a grand staff
+pub(super) const PART_GAP: f64 = 40.0; // vertical gap between different parts/instruments
 pub(super) const BRACE_WIDTH: f64 = 10.0; // width of the brace/bracket
 
 // ── Header ──────────────────────────────────────────────────────────
@@ -44,11 +44,11 @@ pub(super) const NOTEHEAD_RX: f64 = 5.5; // notehead ellipse x-radius
 pub(super) const NOTEHEAD_RY: f64 = 4.0; // notehead ellipse y-radius
 pub(super) const STEM_LENGTH: f64 = 24.0;
 pub(super) const STEM_WIDTH: f64 = 1.2;
-pub(super) const BEAM_THICKNESS: f64 = 4.0;
+pub(super) const BEAM_THICKNESS: f64 = 4.5;
 pub(super) const BARLINE_WIDTH: f64 = 1.0;
 pub(super) const STAFF_LINE_WIDTH: f64 = 0.8;
-pub(super) const LEDGER_LINE_WIDTH: f64 = 0.8;
-pub(super) const LEDGER_LINE_EXTEND: f64 = 5.0;
+pub(super) const LEDGER_LINE_WIDTH: f64 = 1.1;
+pub(super) const LEDGER_LINE_EXTEND: f64 = 3.5;
 
 // ── Measure packing ─────────────────────────────────────────────────
 /// Minimum measure width for staff notation (clef, key sig, notes need room).
@@ -63,9 +63,9 @@ pub(super) const CHORD_SYMBOL_OFFSET_Y: f64 = -18.0; // above staff
 pub(super) const JIANPU_ESTIMATE_PER_SLOT: f64 = 24.0;
 
 // ── Colors ──────────────────────────────────────────────────────────
-pub(super) const NOTE_COLOR: &str = "#1a1a1a";
+pub(super) const NOTE_COLOR: &str = "#000000";
 pub(super) const STAFF_COLOR: &str = "#555555";
-pub(super) const BARLINE_COLOR: &str = "#333333";
-pub(super) const CHORD_COLOR: &str = "#4a4a9a";
-pub(super) const HEADER_COLOR: &str = "#1a1a1a";
-pub(super) const REST_COLOR: &str = "#1a1a1a";
+pub(super) const BARLINE_COLOR: &str = "#1a1a1a";
+pub(super) const CHORD_COLOR: &str = "#1a1a1a";
+pub(super) const HEADER_COLOR: &str = "#000000";
+pub(super) const REST_COLOR: &str = "#000000";
