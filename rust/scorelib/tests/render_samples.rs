@@ -755,6 +755,50 @@ fn render_jianpu_same_voice_chords_stack_vertically() {
     assert!(d4[0].1 < d1[0].1 - 20.0, "voice 1 single note 4 ({}) must stay above voice 2 ({})", d4[0].1, d1[0].1);
 }
 
+/// Multi-voice jianpu rests: when active voices rest at the same beat (like M6/M10 of 主在圣殿中),
+/// each voice must render its own `0` on its own lane instead of collapsing into one centered `0`.
+#[test]
+fn render_jianpu_multi_voice_rests_stay_on_voice_lanes() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+<part-list><score-part id="P1"><part-name>Choir</part-name></score-part></part-list>
+<part id="P1">
+  <measure number="1">
+    <attributes>
+      <divisions>4</divisions>
+      <key><fifths>0</fifths></key>
+      <time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef>
+    </attributes>
+    <note><pitch><step>E</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type></note>
+    <note><rest/><duration>4</duration><voice>1</voice><type>quarter</type></note>
+    <note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type></note>
+    <backup><duration>16</duration></backup>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><voice>2</voice><type>half</type></note>
+    <note><rest/><duration>4</duration><voice>2</voice><type>quarter</type></note>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><voice>2</voice><type>quarter</type></note>
+  </measure>
+</part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+    let svg = scorelib::render_score_to_svg(&score, Some(600.0), None, true, 0);
+
+    let d3 = extract_jianpu_digit_coords(&svg, "3");
+    let d1 = extract_jianpu_digit_coords(&svg, "1");
+    let d0 = extract_jianpu_digit_coords(&svg, "0");
+
+    assert_eq!(d3.len(), 1);
+    assert_eq!(d1.len(), 1);
+    assert_eq!(d0.len(), 2, "expected one `0` rest per active voice, got {d0:?}");
+
+    let y_v1 = d3[0].1;
+    let y_v2 = d1[0].1;
+    let has_v1_rest = d0.iter().any(|&(_, y)| (y - y_v1).abs() < 0.5);
+    let has_v2_rest = d0.iter().any(|&(_, y)| (y - y_v2).abs() < 0.5);
+    assert!(has_v1_rest, "expected rest `0` on voice 1 row ({y_v1}), got {d0:?}");
+    assert!(has_v2_rest, "expected rest `0` on voice 2 row ({y_v2}), got {d0:?}");
+}
+
 /// On a grand-staff part (2 staves), lyrics attached to staff 1 must render between staff 1
 /// and staff 2, while distinct lyrics attached to staff 2 must render below staff 2.
 #[test]

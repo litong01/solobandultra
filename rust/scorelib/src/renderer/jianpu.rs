@@ -810,86 +810,97 @@ pub(super) fn render_jianpu_measure(
             }
         }
 
-        let all_rests = main_indices.iter().all(|&k| measure.notes[k].rest);
-        if all_rests {
-            let lead_idx = main_indices[0];
-            let lead_rest = &measure.notes[lead_idx];
-            // In single-line Jianpu, a rest means the staff is silent at that beat. If another
-            // voice on the same staff is already sustaining a pitched note across this beat
-            // (e.g. a dotted half in voice 1 while voice 2 has a half rest on beat 2), suppress
-            // the secondary rest so it does not collide with the sustaining note's dashes.
-            let rest_beat = note_beats.get(lead_idx).copied().unwrap_or(0.0);
-            let covered_by_sounding = measure.notes.iter().enumerate().any(|(k, other)| {
-                if other.rest || other.grace || other.staff.unwrap_or(1) != staff_filter {
-                    return false;
-                }
-                let other_start = note_beats.get(k).copied().unwrap_or(0.0);
-                let other_end = other_start + other.duration as f64 / div;
-                other_start <= rest_beat + 1e-4 && rest_beat < other_end - 1e-4
-            });
-            if covered_by_sounding {
-                i += 1;
-                continue;
-            }
-            let duration_quarters = lead_rest.duration as f64 / div;
-            let (underlines, dot, dashes) = duration_to_jianpu(duration_quarters, lead_rest.dot);
-            draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, dot);
-            underline_items_by_voice
-                .entry(lead_rest.voice.unwrap_or(TOP_VOICE))
-                .or_default()
-                .push((nx, underlines, jianpu_center_y + JIANPU_FONT_SIZE * 0.48));
-            let rest_beat = note_beats.get(lead_idx).copied().unwrap_or(0.0);
-            for k in 0..dashes {
-                let dash_x = dash_x_for_beat(rest_beat + 1.0 + k as f64, nx);
-                draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
-            }
-            i += 1;
-            continue;
-        }
-
         let positioned_notes =
             jianpu_group_note_ys(measure, &main_indices, &voice_layout, jianpu_center_y);
 
-        if positioned_notes.is_empty() {
-            let lead_idx = main_indices[0];
-            let lead = &measure.notes[lead_idx];
-            let lead_beat = note_beats.get(lead_idx).copied().unwrap_or(0.0);
-            let duration_quarters = lead.duration as f64 / div;
-            let (underlines, suffix_dot, suffix_dashes) = duration_to_jianpu(duration_quarters, lead.dot);
-            draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, suffix_dot);
-            underline_items_by_voice
-                .entry(lead.voice.unwrap_or(TOP_VOICE))
-                .or_default()
-                .push((nx, underlines, jianpu_center_y + JIANPU_FONT_SIZE * 0.48));
-            for k in 0..suffix_dashes {
-                let dash_x = dash_x_for_beat(lead_beat + 1.0 + k as f64, nx);
-                draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
+        // Draw pitched notes on their voice lanes (with same-voice chords stacked within the band).
+        let font_size = JIANPU_FONT_SIZE;
+        for (note_idx, voice, ny, is_voice_bottom) in &positioned_notes {
+            let pn = &measure.notes[*note_idx];
+            let pn_dur_q = pn.duration as f64 / div;
+            let (pn_underlines, pn_dot, pn_dashes) = duration_to_jianpu(pn_dur_q, pn.dot);
+            if let Some(ref pitch) = pn.pitch {
+                let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
+                let note_underlines = if *is_voice_bottom { pn_underlines } else { 0 };
+                draw_jianpu_note(svg, nx, *ny, font_size, digit, octave_dots, accidental, note_underlines, pn_dot);
             }
-        } else {
-            let font_size = JIANPU_FONT_SIZE;
-            // For same-voice chords, underline only the lowest note of that voice;
-            // for distinct stacked voices (e.g. Soprano + Alto), underline each voice independently
-            // and draw each note's duration dashes on its own vertical row so sustaining voices
-            // never share a single centered dash or collide with another voice's notes.
-            for (note_idx, voice, ny, is_voice_bottom) in positioned_notes {
-                let pn = &measure.notes[note_idx];
-                let pn_dur_q = pn.duration as f64 / div;
-                let (pn_underlines, pn_dot, pn_dashes) = duration_to_jianpu(pn_dur_q, pn.dot);
-                if let Some(ref pitch) = pn.pitch {
-                    let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
-                    let note_underlines = if is_voice_bottom { pn_underlines } else { 0 };
-                    draw_jianpu_note(svg, nx, ny, font_size, digit, octave_dots, accidental, note_underlines, pn_dot);
+            if *is_voice_bottom {
+                underline_items_by_voice
+                    .entry(*voice)
+                    .or_default()
+                    .push((nx, pn_underlines, *ny + font_size * 0.48));
+            }
+            let pn_beat = note_beats.get(*note_idx).copied().unwrap_or(0.0);
+            for k in 0..pn_dashes {
+                let dash_x = dash_x_for_beat(pn_beat + 1.0 + k as f64, nx);
+                draw_jianpu_dash(svg, dash_x, *ny, font_size);
+            }
+        }
+
+        // Draw rests on each active voice's own lane so multi-voice measures render per-voice `0`s
+        // instead of collapsing simultaneous rests into a single centered `0`.
+        // Rest-only secondary voices (not present in `voice_layout`) are suppressed when another
+        // voice on this staff is already sustaining a pitched note across this beat.
+        let rest_indices: Vec<usize> = main_indices
+            .iter()
+            .copied()
+            .filter(|&k| measure.notes[k].rest)
+            .collect();
+        if !rest_indices.is_empty() {
+            if voice_layout.voice_count == 0 {
+                // All-rest measure on this staff: draw a single centered rest.
+                let lead_idx = rest_indices[0];
+                let lead_rest = &measure.notes[lead_idx];
+                let duration_quarters = lead_rest.duration as f64 / div;
+                let (underlines, dot, dashes) = duration_to_jianpu(duration_quarters, lead_rest.dot);
+                draw_jianpu_note(svg, nx, jianpu_center_y, font_size, 0, 0, None, underlines, dot);
+                underline_items_by_voice
+                    .entry(lead_rest.voice.unwrap_or(TOP_VOICE))
+                    .or_default()
+                    .push((nx, underlines, jianpu_center_y + font_size * 0.48));
+                let rest_beat = note_beats.get(lead_idx).copied().unwrap_or(0.0);
+                for k in 0..dashes {
+                    let dash_x = dash_x_for_beat(rest_beat + 1.0 + k as f64, nx);
+                    draw_jianpu_dash(svg, dash_x, jianpu_center_y, font_size);
                 }
-                if is_voice_bottom {
+            } else {
+                let mut seen_rest_voices: std::collections::HashSet<i32> =
+                    std::collections::HashSet::new();
+                for rest_idx in rest_indices {
+                    let rest_note = &measure.notes[rest_idx];
+                    let voice = rest_note.voice.unwrap_or(TOP_VOICE);
+                    if !seen_rest_voices.insert(voice) {
+                        continue;
+                    }
+                    let rest_beat = note_beats.get(rest_idx).copied().unwrap_or(0.0);
+                    let ny = if let Some(&lane_y) = voice_layout.voice_center_y.get(&voice) {
+                        lane_y
+                    } else {
+                        let covered_by_sounding = measure.notes.iter().enumerate().any(|(k, other)| {
+                            if other.rest || other.grace || other.staff.unwrap_or(1) != staff_filter {
+                                return false;
+                            }
+                            let other_start = note_beats.get(k).copied().unwrap_or(0.0);
+                            let other_end = other_start + other.duration as f64 / div;
+                            other_start <= rest_beat + 1e-4 && rest_beat < other_end - 1e-4
+                        });
+                        if covered_by_sounding {
+                            continue;
+                        }
+                        jianpu_center_y
+                    };
+                    let duration_quarters = rest_note.duration as f64 / div;
+                    let (underlines, dot, dashes) =
+                        duration_to_jianpu(duration_quarters, rest_note.dot);
+                    draw_jianpu_note(svg, nx, ny, font_size, 0, 0, None, underlines, dot);
                     underline_items_by_voice
                         .entry(voice)
                         .or_default()
-                        .push((nx, pn_underlines, ny + font_size * 0.48));
-                }
-                let pn_beat = note_beats.get(note_idx).copied().unwrap_or(0.0);
-                for k in 0..pn_dashes {
-                    let dash_x = dash_x_for_beat(pn_beat + 1.0 + k as f64, nx);
-                    draw_jianpu_dash(svg, dash_x, ny, font_size);
+                        .push((nx, underlines, ny + font_size * 0.48));
+                    for k in 0..dashes {
+                        let dash_x = dash_x_for_beat(rest_beat + 1.0 + k as f64, nx);
+                        draw_jianpu_dash(svg, dash_x, ny, font_size);
+                    }
                 }
             }
         }
