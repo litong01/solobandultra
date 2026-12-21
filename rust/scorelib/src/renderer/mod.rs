@@ -388,43 +388,65 @@ pub fn render_score_to_svg(
                     part_info.staves_height,
                     sys_idx == 0,
                     prefix_band_width,
+                    use_jianpu,
                 );
             }
         }
 
-        // Bracket spanning ALL staves in the system (if multiple parts or multiple staves)
-        if system.parts.len() > 1 || system.total_staves > 1 {
+        // Precompute jianpu per-staff vertical half-height for this system so the left bracket,
+        // curly braces, and every measure barline enclose the full height of stacked voices/chords.
+        let jianpu_staff_half_h: std::collections::HashMap<(usize, i32), f64> = if use_jianpu {
+            let sys_measure_indices: Vec<usize> =
+                system.measures.iter().map(|ml| ml.measure_idx).collect();
+            let mut map = std::collections::HashMap::new();
+            for part_info in &system.parts {
+                let part = &score_for_render.parts[part_info.part_idx];
+                for &staff_num in &part_info.staff_nums {
+                    let hh = jianpu::jianpu_staff_system_half_height(
+                        part,
+                        staff_num as i32,
+                        &sys_measure_indices,
+                    );
+                    map.insert((part_info.part_idx, staff_num as i32), hh);
+                }
+            }
+            map
+        } else {
+            std::collections::HashMap::new()
+        };
+
+        // Bracket spanning ALL staves in the system.
+        // Jianpu: always drawn (even for a single part with a single stave) so every line has a
+        // clear left group marker. Staff mode: only when there are multiple parts or staves.
+        if use_jianpu || system.parts.len() > 1 || system.total_staves > 1 {
             if let (Some(first_part), Some(last_part)) = (system.parts.first(), system.parts.last()) {
                 let top_y = system_y + first_part.y_offset;
                 let bottom_y = system_y + last_part.y_offset + last_part.staves_height;
 
                 if use_jianpu {
-                    // GB/T 46845—2025 §5.3: thin connecting line (`连谱线`) at left edge of grouped staves,
-                    // curly brace (`花连谱号`) for grand-staff parts (§5.3.3), and winged bracket (`直连谱号`)
-                    // for multi-part systems (§5.3.4).
-                    let j_top = system_y + first_part.y_offset + STAFF_HEIGHT / 2.0 - 13.0;
+                    // Deliberate deviation from GB/T 46845—2025 §5.3 (see docs/jianpu-rendering-rules-gbt46845.md):
+                    // always draw the thin connecting line (`连谱线`) and the winged bracket (`直连谱号`)
+                    // uniformly on every jianpu system (1, 2, or more staves — no curly brace), sized
+                    // to enclose the full vertical span of stacked voices/chords.
+                    let first_staff_num = first_part.staff_nums.first().copied().unwrap_or(1) as i32;
+                    let first_hh = jianpu_staff_half_h
+                        .get(&(first_part.part_idx, first_staff_num))
+                        .copied()
+                        .unwrap_or(13.0);
+                    let j_top = system_y + first_part.y_offset + STAFF_HEIGHT / 2.0 - first_hh;
                     let last_staff_idx = last_part.staff_nums.len().saturating_sub(1);
+                    let last_staff_num = last_part.staff_nums.last().copied().unwrap_or(1) as i32;
+                    let last_hh = jianpu_staff_half_h
+                        .get(&(last_part.part_idx, last_staff_num))
+                        .copied()
+                        .unwrap_or(13.0);
                     let j_bot = system_y
                         + last_part.y_offset
                         + last_part.staff_y_offset(last_staff_idx)
                         + STAFF_HEIGHT / 2.0
-                        + 13.0;
+                        + last_hh;
                     svg.line(sys_prefix_x, j_top, sys_prefix_x, j_bot, BARLINE_COLOR, BARLINE_WIDTH);
-                    for part_info in &system.parts {
-                        if part_info.num_staves > 1 {
-                            let p_top = system_y + part_info.y_offset + STAFF_HEIGHT / 2.0 - 13.0;
-                            let p_last = part_info.staff_nums.len().saturating_sub(1);
-                            let p_bot = system_y
-                                + part_info.y_offset
-                                + part_info.staff_y_offset(p_last)
-                                + STAFF_HEIGHT / 2.0
-                                + 13.0;
-                            render_brace(&mut svg, sys_prefix_x - 2.0, p_top, p_bot);
-                        }
-                    }
-                    if system.parts.len() > 1 {
-                        render_bracket(&mut svg, sys_prefix_x, j_top, j_bot);
-                    }
+                    render_bracket(&mut svg, sys_prefix_x, j_top, j_bot);
                 } else {
                     svg.line(
                         sys_prefix_x, top_y, sys_prefix_x, bottom_y,
@@ -467,7 +489,17 @@ pub fn render_score_to_svg(
             let measure_num = first_ml.measure_idx + 1;
             if measure_num > 1 {
                 if let Some(first_part) = system.parts.first() {
-                    let top_staff_y = system_y + first_part.y_offset;
+                    let first_staff_num = first_part.staff_nums.first().copied().unwrap_or(1) as i32;
+                    let first_overflow = if use_jianpu {
+                        let hh = jianpu_staff_half_h
+                            .get(&(first_part.part_idx, first_staff_num))
+                            .copied()
+                            .unwrap_or(13.0);
+                        (hh - STAFF_HEIGHT / 2.0).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    let top_staff_y = system_y + first_part.y_offset - first_overflow;
                     let color = "#222222";
                     svg.elements.push(format!(
                         "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"Georgia, 'Times New Roman', serif\" font-size=\"15\" font-style=\"italic\" fill=\"{}\" text-anchor=\"start\">{}</text>",
@@ -804,13 +836,31 @@ pub fn render_score_to_svg(
                                 } else {
                                     mx + 4.0
                                 };
-                                render_tempo_marking(&mut svg, tempo_x, staff_y, dir, combined_tempo_words);
+                                let j_above_y = if use_jianpu {
+                                    let hh = jianpu_staff_half_h
+                                        .get(&(part_info.part_idx, staff_num as i32))
+                                        .copied()
+                                        .unwrap_or(13.0);
+                                    staff_y - (hh - STAFF_HEIGHT / 2.0).max(0.0)
+                                } else {
+                                    staff_y
+                                };
+                                render_tempo_marking(&mut svg, tempo_x, j_above_y, dir, combined_tempo_words);
                             }
+                            let j_above_y = if use_jianpu {
+                                let hh = jianpu_staff_half_h
+                                    .get(&(part_info.part_idx, staff_num as i32))
+                                    .copied()
+                                    .unwrap_or(13.0);
+                                staff_y - (hh - STAFF_HEIGHT / 2.0).max(0.0)
+                            } else {
+                                staff_y
+                            };
                             if dir.segno {
-                                render_segno(&mut svg, mx + 6.0, staff_y);
+                                render_segno(&mut svg, mx + 6.0, j_above_y);
                             }
                             if dir.coda {
-                                render_coda(&mut svg, mx + 6.0, staff_y);
+                                render_coda(&mut svg, mx + 6.0, j_above_y);
                             }
 
                             if let Some(ref text) = dir.words {
@@ -821,14 +871,24 @@ pub fn render_score_to_svg(
                                 let is_below = dir.placement.as_deref() == Some("below");
                                 let line_idx = if is_below { below_word_idx } else { above_word_idx };
                                 if is_jump {
-                                    render_jump_text(&mut svg, mx + mw - 4.0, staff_y, part_dir_y, dir.placement.as_deref(), text, line_idx);
+                                    render_jump_text(&mut svg, mx + mw - 4.0, j_above_y, part_dir_y, dir.placement.as_deref(), text, line_idx);
                                 } else {
-                                    render_direction_words(&mut svg, mx, staff_y, part_dir_y, dir, line_idx);
+                                    render_direction_words(&mut svg, mx, j_above_y, part_dir_y, dir, line_idx);
                                 }
                                 if is_below { below_word_idx += 1; } else { above_word_idx += 1; }
                             }
                         }
                     }
+
+                    let j_staff_overflow = if use_jianpu {
+                        let hh = jianpu_staff_half_h
+                            .get(&(part_info.part_idx, staff_num as i32))
+                            .copied()
+                            .unwrap_or(13.0);
+                        (hh - STAFF_HEIGHT / 2.0).max(0.0)
+                    } else {
+                        0.0
+                    };
 
                     // Dynamics (on top staff of any part that has them)
                     if display_idx == 0 {
@@ -843,14 +903,19 @@ pub fn render_score_to_svg(
                                 } else {
                                     dir.placement.as_deref()
                                 };
-                                render_dynamics(&mut svg, dyn_x, staff_y, dyn_str, eff_placement);
+                                let dyn_staff_y = if eff_placement == Some("below") {
+                                    staff_y + j_staff_overflow
+                                } else {
+                                    staff_y - j_staff_overflow
+                                };
+                                render_dynamics(&mut svg, dyn_x, dyn_staff_y, dyn_str, eff_placement);
                             }
                         }
                     }
 
                     // Chord symbols (on top staff of any part that has harmonies)
                     if display_idx == 0 && !measure.harmonies.is_empty() {
-                        render_harmonies(&mut svg, measure, mx, mw, staff_y, &ml.beat_x_map);
+                        render_harmonies(&mut svg, measure, mx, mw, staff_y - j_staff_overflow, &ml.beat_x_map);
                     }
 
                     let staff_filter = Some(staff_num as i32);
@@ -884,7 +949,7 @@ pub fn render_score_to_svg(
                         if draw_key {
                             // Place `1 = X` above the staff line so it clears the digits and aligns
                             // cleanly at measure start / first note.
-                            jianpu::render_key_label(&mut svg, inline_x, jianpu_center_y - 23.0, key_fifths, key_mode);
+                            jianpu::render_key_label(&mut svg, inline_x, jianpu_center_y - 23.0 - j_staff_overflow, key_fifths, key_mode);
                             inline_x += if draw_time { JIANPU_KEY_TO_TIME_GAP } else { JIANPU_KEY_LABEL_SPACE };
                         }
                         let mut left_repeat_x = mx;
@@ -946,7 +1011,11 @@ pub fn render_score_to_svg(
                                 staff_ties,
                             );
                         }
-                        render_barlines_jianpu(&mut svg, measure, ml.measure_idx, mx, mw, staff_y, left_repeat_x);
+                        let staff_hh = jianpu_staff_half_h
+                            .get(&(part_info.part_idx, staff_num as i32))
+                            .copied()
+                            .unwrap_or(13.0);
+                        render_barlines_jianpu(&mut svg, measure, ml.measure_idx, mx, mw, staff_y, left_repeat_x, staff_hh);
                     } else {
                         // Notes and rests for this staff — always filter so only notes on this staff are drawn.
                         let effective_transpose = ps.transpose_octave + ps.octave_shift;
@@ -1036,13 +1105,17 @@ pub fn render_score_to_svg(
 
             if !has_special_right_barline {
                 if use_jianpu {
-                    // GB/T 46845—2025 §5.2.4(b)–(c): draw barlines per single-line staff individually
-                    // at digit-matched height (do not span across staves of a grand staff).
+                    // GB/T 46845—2025 §5.2.4(b)–(c): draw barlines per single-line staff individually,
+                    // sized to enclose stacked voices/chords on that staff.
                     for part_info in &system.parts {
-                        for (display_idx, _) in part_info.staff_nums.iter().enumerate() {
+                        for (display_idx, &staff_num) in part_info.staff_nums.iter().enumerate() {
                             let sy = system_y + part_info.y_offset + part_info.staff_y_offset(display_idx);
                             let cy = sy + STAFF_HEIGHT / 2.0;
-                            svg.line(mx + mw, cy - 13.0, mx + mw, cy + 13.0, BARLINE_COLOR, BARLINE_WIDTH);
+                            let hh = jianpu_staff_half_h
+                                .get(&(part_info.part_idx, staff_num as i32))
+                                .copied()
+                                .unwrap_or(13.0);
+                            svg.line(mx + mw, cy - hh, mx + mw, cy + hh, BARLINE_COLOR, BARLINE_WIDTH);
                         }
                     }
                 } else {
@@ -1137,17 +1210,14 @@ pub fn compute_measure_positions(
     let mut system_positions = Vec::new();
 
     for (sys_idx, system) in layout.systems.iter().enumerate() {
-        let mut y_offset = 0.0;
-        for (i, pi) in system.parts.iter().enumerate() {
-            let part_height = pi.staves_height + pi.lyric_extra;
-            y_offset += part_height;
-            if i < system.parts.len() - 1 {
-                y_offset += PART_GAP;
-            }
-        }
+        let sys_height = system
+            .parts
+            .last()
+            .map(|pi| pi.y_offset + pi.staves_height + pi.lyric_extra + pi.jianpu_bottom_extra)
+            .unwrap_or(0.0);
 
-        let dots_base_y = system.y + y_offset + FEEDBACK_DOTS_OFFSET;
-        system_positions.push((system.y, y_offset, dots_base_y));
+        let dots_base_y = system.y + sys_height + FEEDBACK_DOTS_OFFSET;
+        system_positions.push((system.y, sys_height, dots_base_y));
 
         for ml in &system.measures {
             measure_positions.push((

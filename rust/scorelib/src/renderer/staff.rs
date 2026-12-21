@@ -94,6 +94,7 @@ pub(super) fn render_instrument_name(
     staves_height: f64,
     is_first_system: bool,
     prefix_width: f64,
+    use_jianpu: bool,
 ) {
     // On the first system prefer full part name (like MuseScore: "Soprano", "Violin", "Piano");
     // on continuation systems prefer abbreviation ("S.", "Vln.", "Pno.").
@@ -150,8 +151,15 @@ pub(super) fn render_instrument_name(
     // Vertical centre across all staves in the part
     let center_y = staff_y + staves_height / 2.0 + 4.5; // +4.5 for optical baseline offset
 
-    // Right-align cleanly just before the left barline / brace, matching engraved scores.
-    let right_pad = if num_staves > 1 { 14.0 } else { 8.0 };
+    // Right-align cleanly just before the left barline / bracket / brace, matching engraved scores.
+    // In jianpu, every system draws a winged bracket whose left edge sits at sys_prefix_x - 7.8.
+    let right_pad = if use_jianpu {
+        15.0
+    } else if num_staves > 1 {
+        14.0
+    } else {
+        8.0
+    };
     let rx = PAGE_MARGIN_LEFT + prefix_width - right_pad;
     let font_size = if is_first_system { 12.5 } else { 11.5 };
     svg.elements.push(format!(
@@ -688,10 +696,11 @@ pub(super) fn render_barlines_jianpu(
     mw: f64,
     staff_y: f64,
     left_repeat_x: f64,
+    half_height: f64,
 ) {
     let center_y = staff_y + STAFF_HEIGHT / 2.0;
-    let top_y = center_y - 13.0;
-    let bot_y = center_y + 13.0;
+    let top_y = center_y - half_height;
+    let bot_y = center_y + half_height;
 
     for barline in &measure.barlines {
         let is_left = barline.location == "left";

@@ -525,6 +525,61 @@ fn jianpu_chord_layout(count: usize) -> (f64, f64) {
     (JIANPU_FONT_SIZE, step)
 }
 
+/// Half-height (above and below staff `center_y`) needed to enclose all stacked voices and
+/// same-voice chords on `staff_filter` in a single measure.
+/// Returns `13.0` for a single-voice, non-chord measure (matching single-digit height).
+pub(super) fn jianpu_measure_stack_half_height(
+    measure: &crate::model::Measure,
+    staff_filter: i32,
+) -> f64 {
+    let mut max_chord_by_voice: std::collections::HashMap<i32, usize> =
+        std::collections::HashMap::new();
+    let mut cur_chord_by_voice: std::collections::HashMap<i32, usize> =
+        std::collections::HashMap::new();
+
+    for note in &measure.notes {
+        if note.staff.unwrap_or(1) != staff_filter || note.grace {
+            continue;
+        }
+        let v = note.voice.unwrap_or(TOP_VOICE);
+        if note.rest || note.pitch.is_none() {
+            cur_chord_by_voice.insert(v, 0);
+            continue;
+        }
+        let cur = cur_chord_by_voice.entry(v).or_insert(0);
+        if note.chord && *cur > 0 {
+            *cur += 1;
+        } else {
+            *cur = 1;
+        }
+        let max_c = max_chord_by_voice.entry(v).or_insert(0);
+        if *cur > *max_c {
+            *max_c = *cur;
+        }
+    }
+
+    let total_slots: usize = max_chord_by_voice.values().sum();
+    if total_slots <= 1 {
+        13.0
+    } else {
+        let (_, step) = jianpu_chord_layout(total_slots);
+        ((total_slots - 1) as f64 / 2.0) * step + 13.0
+    }
+}
+
+/// Maximum vertical half-height across all measures in a system for a given `(part, staff_filter)`.
+pub(super) fn jianpu_staff_system_half_height(
+    part: &crate::model::Part,
+    staff_filter: i32,
+    measure_indices: &[usize],
+) -> f64 {
+    measure_indices
+        .iter()
+        .filter_map(|&idx| part.measures.get(idx))
+        .map(|m| jianpu_measure_stack_half_height(m, staff_filter))
+        .fold(13.0_f64, f64::max)
+}
+
 /// Compute the beat-group index for an onset `beat` (in quarter notes) at underline `level` (1=8th, 2=16th, 3=32nd)
 /// according to GB/T 46845—2025 §6.3.13 (时值组合法) and §5.11.2.3(b):
 /// - Simple meters (3/4, 4/4, 2/2, etc.): break underlines at every quarter-note beat (`1.0`).

@@ -34,6 +34,8 @@ pub(super) struct PartStaffInfo {
     pub(super) lyric_plan: PartLyricPlan,
     /// Vertical space the bottom staff's lyric block adds below the last staff.
     pub(super) lyric_extra: f64,
+    /// Extra vertical space below the bottom staff for jianpu stacked voices/chords (0.0 in staff mode).
+    pub(super) jianpu_bottom_extra: f64,
 }
 
 impl PartStaffInfo {
@@ -700,29 +702,44 @@ pub(super) fn compute_layout_with_staff_filter(
             let part = &score.parts[*pidx];
             let lyric_plan = plan_part_lyrics(part, staff_nums, &system_measure_idxs, divisions_per_part[*pidx]);
 
+            // In jianpu mode, stacked voices/chords can extend above `staff_y` and below
+            // `staff_y + STAFF_HEIGHT` by `overflow = (half_height - STAFF_HEIGHT / 2.0).max(0.0)`.
+            // Reserve that vertical clearance above the first staff, between staves, and below the
+            // last staff so consecutive systems, brackets, and barlines never collide.
+            let jianpu_overflows: Vec<f64> = if use_jianpu {
+                staff_nums
+                    .iter()
+                    .map(|&s| {
+                        let hh = super::jianpu::jianpu_staff_system_half_height(
+                            part,
+                            s as i32,
+                            &system_measure_idxs,
+                        );
+                        (hh - STAFF_HEIGHT / 2.0).max(0.0)
+                    })
+                    .collect()
+            } else {
+                vec![0.0; num_staves]
+            };
+
+            if let Some(&top_overflow) = jianpu_overflows.first() {
+                y_offset += top_overflow;
+            }
+
             let mut staff_y_offsets = Vec::with_capacity(num_staves);
             let mut staff_rel_y = 0.0;
             for (display_idx, &staff_num) in staff_nums.iter().enumerate() {
                 staff_y_offsets.push(staff_rel_y);
                 if display_idx + 1 < num_staves {
                     let lines = lyric_plan.staff_lines(staff_num as i32);
+                    let upper_ov = jianpu_overflows[display_idx];
+                    let lower_ov = jianpu_overflows[display_idx + 1];
                     let gap = if lines > 0 {
                         let next_staff_num = staff_nums[display_idx + 1];
                         let (max_below_upper, max_above_lower) = if use_jianpu {
-                            // In jianpu mode, stacked voices on the upper staff can extend below
-                            // STAFF_HEIGHT; reserve clearance so inter-staff lyrics stay clear of
-                            // the lower staff's numerals.
-                            let mut upper_voices = std::collections::HashSet::new();
-                            for &mi in &system_measure_idxs {
-                                if mi >= part.measures.len() { continue; }
-                                for n in &part.measures[mi].notes {
-                                    if !n.rest && !n.grace && n.staff.unwrap_or(1) == staff_num as i32 {
-                                        upper_voices.insert(n.voice.unwrap_or(1));
-                                    }
-                                }
-                            }
-                            let extra_voices = upper_voices.len().saturating_sub(1) as f64;
-                            (extra_voices * 32.0, 18.0)
+                            // In jianpu mode, stacked voices/chords on the upper staff extend
+                            // below STAFF_HEIGHT and on the lower staff extend above 0.
+                            (upper_ov.max(0.0), lower_ov.max(18.0))
                         } else {
                             let mut below_upper = 0.0f64;
                             let mut above_lower = 0.0f64;
@@ -748,9 +765,9 @@ pub(super) fn compute_layout_with_staff_filter(
                             + (lines.saturating_sub(1) as f64) * lyric_plan.line_height
                             + 16.0
                             + max_above_lower;
-                        GRAND_STAFF_GAP.max(needed)
+                        (GRAND_STAFF_GAP + upper_ov + lower_ov).max(needed)
                     } else {
-                        GRAND_STAFF_GAP
+                        GRAND_STAFF_GAP + upper_ov + lower_ov
                     };
                     staff_rel_y += STAFF_HEIGHT + gap;
                 }
@@ -765,13 +782,15 @@ pub(super) fn compute_layout_with_staff_filter(
             } else {
                 0.0
             };
+            let jianpu_bottom_extra = jianpu_overflows.last().copied().unwrap_or(0.0);
             let lyric_extra = if bottom_lines > 0 {
-                LYRICS_MIN_Y_BELOW_STAFF - STAFF_HEIGHT
+                (LYRICS_MIN_Y_BELOW_STAFF - STAFF_HEIGHT).max(jianpu_bottom_extra + LYRICS_PAD_BELOW)
                     + bottom_lines as f64 * lyric_plan.line_height
                     + dir_extra
             } else {
                 0.0
             };
+            let bottom_extra = if bottom_lines > 0 { 0.0 } else { jianpu_bottom_extra };
 
             parts_info.push(PartStaffInfo {
                 part_idx: *pidx,
@@ -782,9 +801,10 @@ pub(super) fn compute_layout_with_staff_filter(
                 staves_height,
                 lyric_plan,
                 lyric_extra,
+                jianpu_bottom_extra: bottom_extra,
             });
 
-            let part_height = staves_height + lyric_extra;
+            let part_height = staves_height + lyric_extra + bottom_extra;
             y_offset += part_height;
 
             if i < parts_with_staves.len() - 1 {

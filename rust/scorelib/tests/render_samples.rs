@@ -1178,9 +1178,9 @@ fn render_jianpu_gbt46845_grace_note_16th_and_grand_staff_per_staff_barlines() {
         "grace note must include an elbow-curved slur path toward the principal note (§7.5.2.1)"
     );
 
-    // Grand staff in jianpu draws a curly brace (`花连谱号`, §5.3.3) and individual per-staff barlines
+    // Grand staff in jianpu draws the uniform winged bracket (`[`) and individual per-staff barlines
     // at digit-matched height (26px, NOT spanning across both staves, §5.2.4b–c).
-    assert!(svg.contains(" C") && svg.contains(" Z"), "grand staff jianpu must render curly brace");
+    assert!(svg.contains(r#"width="3.6""#), "grand staff jianpu must render winged left bracket");
     let mut barline_heights = Vec::new();
     for line in svg.lines() {
         if line.contains("<line ") && line.contains(r##"stroke="#1a1a1a""##) && line.contains(r#"stroke-width="1.0""#) {
@@ -1203,6 +1203,42 @@ fn render_jianpu_gbt46845_grace_note_16th_and_grand_staff_per_staff_barlines() {
     assert_eq!(right_bars.len(), 2, "grand staff jianpu must draw 2 separate per-staff right barlines (§5.2.4c)");
     for h in right_bars {
         assert!((h - 26.0).abs() < 1.0, "each jianpu barline height should match digit height (~26px), got {h}");
+    }
+}
+
+#[test]
+fn render_unbreakable_staff5_jianpu_no_overlapping_systems() {
+    let path = sheetmusic_dir().join("unbreakable.musicxml");
+    let score = parse_file(&path).expect("parse unbreakable.musicxml");
+    let svg = render_score_to_svg(&score, Some(820.0), Some(&[5]), true, 0);
+    assert!(svg.starts_with("<svg"));
+
+    let out = output_dir().join("unbreakable-staff5-jianpu.svg");
+    std::fs::write(&out, &svg).expect("Failed to write unbreakable-staff5-jianpu.svg");
+
+    // Verify bracket spines (<rect ... width="3.6" ...>) never vertically overlap between systems.
+    let mut bracket_spans: Vec<(f64, f64)> = Vec::new();
+    for line in svg.lines() {
+        if line.contains("<rect ") && line.contains(r#"width="3.6""#) {
+            let parse_attr = |name: &str| -> Option<f64> {
+                let pat = format!(r#"{name}=""#);
+                let p = line.find(&pat)? + pat.len();
+                let rest = &line[p..];
+                rest[..rest.find('"')?].parse().ok()
+            };
+            if let (Some(y), Some(h)) = (parse_attr("y"), parse_attr("height")) {
+                bracket_spans.push((y, y + h));
+            }
+        }
+    }
+    assert!(bracket_spans.len() >= 10, "expected multiple systems with brackets, got {}", bracket_spans.len());
+    for pair in bracket_spans.windows(2) {
+        let gap = pair[1].0 - pair[0].1;
+        assert!(
+            gap >= 30.0,
+            "adjacent jianpu system brackets must not overlap or crowd (bottom={:.1}, next_top={:.1}, gap={:.1})",
+            pair[0].1, pair[1].0, gap
+        );
     }
 }
 
