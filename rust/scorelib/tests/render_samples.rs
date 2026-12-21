@@ -1242,3 +1242,41 @@ fn render_unbreakable_staff5_jianpu_no_overlapping_systems() {
     }
 }
 
+
+#[test]
+fn render_jianpu_time_signature_has_middle_dash() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+<part-list><score-part id="P1"><part-name>Violin</part-name></score-part></part-list>
+<part id="P1">
+  <measure number="1">
+    <attributes>
+      <divisions>1</divisions>
+      <key><fifths>0</fifths></key>
+      <time><beats>3</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef>
+    </attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+    <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+  </measure>
+</part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+
+    // Jianpu: the time signature must include a short horizontal dash (stroke-width 1.6) between numerator and denominator.
+    let jianpu = render_score_to_svg(&score, Some(700.0), None, true, 0);
+    let dash_count = jianpu
+        .lines()
+        .filter(|l| l.contains("<line ") && l.contains(r#"stroke-width="1.6""#))
+        .count();
+    assert!(dash_count >= 1, "jianpu time signature must draw a middle dash");
+
+    // Staff mode keeps its own staff middle line; no jianpu dash should appear.
+    let staff = render_score_to_svg(&score, Some(700.0), None, false, 0);
+    let staff_dash_count = staff
+        .lines()
+        .filter(|l| l.contains("<line ") && l.contains(r#"stroke-width="1.6""#))
+        .count();
+    assert_eq!(staff_dash_count, 0, "staff mode must not draw the jianpu time-signature dash");
+}

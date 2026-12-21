@@ -534,6 +534,41 @@ pub(super) fn render_time_signature(svg: &mut SvgBuilder, x: f64, staff_y: f64, 
     render_timesig_number(svg, bot_start_x, bot_y, time.beat_type, s);
 }
 
+/// Jianpu time signature: stacked numerator/denominator with a short horizontal dash between them.
+///
+/// Jianpu has no staff lines, so the staff's middle line that normally separates the two numbers
+/// is missing. The dash restores that separation so stacked time-signature digits are not mistaken
+/// for nearby chord notes. Vertical centre is the jianpu digit centre (`staff_y + STAFF_HEIGHT / 2`).
+pub(super) fn render_time_signature_jianpu(svg: &mut SvgBuilder, x: f64, staff_y: f64, time: &TimeSignature) {
+    const JIANPU_TIMESIG_GAP: f64 = 3.0; // clearance between each number and the dash
+    const JIANPU_TIMESIG_DASH_WIDTH: f64 = 1.6;
+    let s = TIMESIG_GLYPH_SCALE;
+    let center_y = staff_y + STAFF_HEIGHT / 2.0;
+    // Digit glyphs sit with their baseline on `y` and extend upward by ~19px (font units 673 × scale).
+    let top_y = center_y - JIANPU_TIMESIG_GAP;
+    let bot_y = center_y + STAFF_HEIGHT / 2.0 + JIANPU_TIMESIG_GAP;
+
+    let top_width = timesig_number_width(time.beats);
+    let bot_width = timesig_number_width(time.beat_type);
+    let max_width = top_width.max(bot_width);
+
+    let top_start_x = x + (max_width - top_width) / 2.0;
+    render_timesig_number(svg, top_start_x, top_y, time.beats, s);
+
+    let bot_start_x = x + (max_width - bot_width) / 2.0;
+    render_timesig_number(svg, bot_start_x, bot_y, time.beat_type, s);
+
+    // Short dash spanning the numeral width, centred between numerator and denominator.
+    svg.line(
+        x - 1.0,
+        center_y,
+        x + max_width + 1.0,
+        center_y,
+        NOTE_COLOR,
+        JIANPU_TIMESIG_DASH_WIDTH,
+    );
+}
+
 fn render_timesig_number(svg: &mut SvgBuilder, mut x: f64, y: f64, n: i32, scale: f64) {
     let digits: Vec<u32> = if n == 0 {
         vec![0]

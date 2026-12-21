@@ -955,7 +955,8 @@ pub fn render_score_to_svg(
                         let mut left_repeat_x = mx;
                         if draw_time {
                             if let Some(ref time) = ps.time {
-                                render_time_signature(&mut svg, inline_x, staff_y, time);
+                                // Jianpu time signature gets a middle dash (no staff line to separate the numbers).
+                                staff::render_time_signature_jianpu(&mut svg, inline_x, staff_y, time);
                                 // §5.8.2.2(a): forward repeat at a staff start with time signature sits right of time sig.
                                 left_repeat_x = inline_x + TIME_SIG_SPACE - 4.0;
                             }
