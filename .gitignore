@@ -101,3 +101,4 @@ rust/scorelib/.cargo/config.toml
 *~
 .env
 .env.local
+/docs/*.pdf

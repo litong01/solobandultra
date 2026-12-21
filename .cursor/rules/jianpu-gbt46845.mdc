@@ -1,0 +1,22 @@
+---
+description: Follow GB/T 46845-2025 standard for all Jianpu (numbered musical notation) rendering
+globs: "rust/scorelib/src/renderer/**/*.rs"
+alwaysApply: false
+---
+
+# Jianpu Rendering Rules (GB/T 46845—2025)
+
+All Jianpu (`use_jianpu == true`) rendering must conform to **GB/T 46845—2025** (*音乐曲谱出版 简谱 通用规范*). Full spec and audit: `docs/jianpu-rendering-rules-gbt46845.md` (source: `docs/GBT+46845-2025.pdf`).
+
+## Mandatory Rules
+
+1. **Rests never use dashes (§6.3.7.2, §6.3.8.6):** Half rest = `0 0`, dotted half rest = `0 0 0`, whole rest = `0 0 0 0`. Only pitched notes (`1`–`7`) use dashes (`增时线`). Quarter and shorter rests may use dots (`0.`).
+2. **Underline beat grouping (§6.3.13, §5.11.2.3b):** Group underlines (`减时线`) by beat (`以“拍”为单位`). Never connect underlines continuously across beat boundaries (except optional full-bar eighths in `2/4`). Compound meters (`6/8`, `9/8`, `12/8`) group by 3 eighths; mixed meters follow their subdivision.
+3. **Octave dots (§6.2.4, §6.2.7):** Compute octave relative to the key's middle `do` (`1`), not fixed C4. High dots sit centered above the digit; low dots sit centered **below all underlines**.
+4. **Accidentals (§6.2.5):** Support `♯`, `♭`, `𝄪`, `𝄫`, `♮` at the upper-left of the digit (closest to digit). Scope is same-octave within the measure; carry across barline ties.
+5. **Ties & Slurs (§6.3.9, §7.10):** Always above digits and **above high octave dots**. Endpoints align with the digit (not dashes/dots). When both appear (double slur), tie sits below and slur arches above. Each tie connects two adjacent same-pitch notes.
+6. **Tuplets (§6.3.12):** Bracket/arc above notes and high octave dots, with an **italic** Arabic numeral centered in the opening.
+7. **Grace notes (§7.5.2):** Small **16th notes (2 underlines)** at the upper-left (or upper-right for trailing) of the principal note, with an elbow-curved slur line from beneath the underlines to the principal note.
+8. **Barlines & Connectors (§5.2.4, §5.3, §5.5.3, §5.8.2.2):** Draw barlines, double/final barlines, and repeat barlines **per single-line staff** at digit-matched height (do not span across staves). Omit the first bar's left barline on each line. Use `连谱线` + curly brace for grand staves, thick hooked bracket for ensemble/choir.
+9. **Key & Time Signatures (§6.2.9, §6.3.11):** `1 = X` (uppercase letter) above the staff with `"1"` aligned with the first note. Vocal time signature sits right of `1 = X`; instrumental/mixed time signature sits at the left end of each staff line.
+10. **Articulations (§7.9.2.2, §7.11.7):** Staccato in Jianpu is a downward solid triangle (`▼`), **never a dot**. Never alter staff-mode (`use_jianpu == false`) rendering when fixing Jianpu.
