@@ -12,7 +12,7 @@
 //! - Dot after number = dotted (add half); dash after = lengthen (half, whole).
 //! - ^ and _ (and ^^, __) before the number for accidentals (sharp and flat).
 
-use crate::model::Pitch;
+use crate::model::{Pitch, Score};
 use super::constants::*;
 use super::svg_builder::SvgBuilder;
 use super::tuplet::find_tuplet_groups;
@@ -168,9 +168,57 @@ fn semitone_to_degree_acc(semi: i32) -> (u8, Option<&'static str>) {
         8 => (5, Some("^")),
         9 => (6, None),
         10 => (6, Some("^")),
-        11 => (7, Some("_")), // leading tone
+        11 => (7, None), // diatonic major 7th (si)
         _ => (1, None),
     }
+}
+
+/// Standard middle-octave `do` (中音 1) MIDI note for a key per GB/T 46845—2025 §6.2.7.
+/// Keys C..G (pitch classes 0..=7) anchor middle `1` in octave 4 (C4=60..G4=67);
+/// keys Ab..B (pitch classes 8..=11) anchor middle `1` in octave 3 (Ab3=56..B3=59),
+/// keeping the middle octave centered around the vocal/treble register and preventing
+/// octave dots from jumping mid-scale.
+#[inline]
+fn middle_do_midi_for_key(key_fifths: i32) -> i32 {
+    let root = key_root_semitone(key_fifths);
+    if root <= 7 {
+        60 + root
+    } else {
+        48 + root
+    }
+}
+
+/// Convert pitch and key to Jianpu digit (1–7), octave dots, and chromatic offset (-2..=2).
+pub(super) fn pitch_to_jianpu_parts(
+    pitch: &Pitch,
+    key_fifths: i32,
+    key_mode: Option<&str>,
+) -> (u8, i32, i8) {
+    let midi = pitch.to_midi();
+    let pitch_class = (midi.rem_euclid(12)) as u8;
+    let root = key_root_semitone(key_fifths);
+
+    let (degree, offset) = if key_mode.is_some() {
+        let scale = build_scale(root, key_mode);
+        let (degree_index, offset) = find_scale_degree(pitch_class, &scale);
+        ((degree_index + 1) as u8, offset)
+    } else {
+        let semi = (pitch_class as i32 - root).rem_euclid(12);
+        let (d, acc) = semitone_to_degree_acc(semi);
+        let off = match acc {
+            Some("^") => 1,
+            Some("_") => -1,
+            Some("^^") => 2,
+            Some("__") => -2,
+            _ => 0,
+        };
+        (d, off)
+    };
+
+    let middle_do = middle_do_midi_for_key(key_fifths);
+    let octave_dots = (midi - middle_do).div_euclid(12).clamp(-4, 4);
+
+    (degree, octave_dots, offset)
 }
 
 /// Convert pitch and key to Jianpu digit (1–7), octave dots, and accidental string.
@@ -180,71 +228,88 @@ pub(super) fn pitch_to_jianpu(
     key_fifths: i32,
     key_mode: Option<&str>,
 ) -> (u8, i32, Option<&'static str>) {
-    let midi = pitch.to_midi();
-    let pitch_class = (midi.rem_euclid(12)) as u8;
-    let root = key_root_semitone(key_fifths);
-
-    let (degree, accidental_str) = if key_mode.is_some() {
-        let scale = build_scale(root, key_mode);
-        let (degree_index, offset) = find_scale_degree(pitch_class, &scale);
-        let acc = accidental_symbol(offset);
-        let degree = (degree_index + 1) as u8;
-        let acc_opt = if acc.is_empty() { None } else { Some(acc) };
-        (degree, acc_opt)
-    } else {
-        let semi = (pitch_class as i32 - root).rem_euclid(12);
-        let (d, acc) = semitone_to_degree_acc(semi);
-        (d, acc)
-    };
-
-    let octave_rel = (midi / 12) - 5;
-    let octave_dots = octave_rel.clamp(-2, 2);
-
-    (degree, octave_dots, accidental_str)
+    let (degree, octave_dots, offset) = pitch_to_jianpu_parts(pitch, key_fifths, key_mode);
+    let acc = accidental_symbol(offset);
+    let acc_opt = if acc.is_empty() { None } else { Some(acc) };
+    (degree, octave_dots, acc_opt)
 }
 
 /// Epsilon for duration comparison (avoids floating point noise).
 const DURATION_EPS: f64 = 0.01;
 
-/// Duration in quarter notes to underline count (0–3). Same as sample: eighth=1, sixteenth=2, 32nd=3.
-fn duration_to_underline_count(duration_quarters: f64) -> u8 {
-    let duration = duration_quarters.max(0.0);
-    let eighth = 0.5;
-    let sixteenth = 0.25;
-    let thirty_second = 0.125;
-    if (duration - eighth).abs() < DURATION_EPS {
-        1
-    } else if duration <= sixteenth + DURATION_EPS {
-        if duration <= thirty_second + DURATION_EPS {
-            3
-        } else {
-            2
+/// Duration in quarter notes to underline count (0–3): eighth=1, sixteenth=2, 32nd=3.
+/// Accounts for dotted notes (dividing by 1.5 to recover the base undotted value) and optional
+/// MusicXML `note_type` so dotted eighths (0.75) and tuplets (e.g. eighth triplet = 0.333)
+/// always receive the exact right number of underlines.
+fn duration_to_underline_count_with_type(
+    duration_quarters: f64,
+    dot: bool,
+    note_type: Option<&str>,
+) -> u8 {
+    if let Some(nt) = note_type {
+        match nt {
+            "whole" | "breve" | "half" | "quarter" => return 0,
+            "eighth" => return 1,
+            "16th" => return 2,
+            "32nd" | "64th" | "128th" => return 3,
+            _ => {}
         }
+    }
+    let raw = duration_quarters.max(0.0);
+    let base = if dot && raw < 1.99 { raw / 1.5 } else { raw };
+    if base <= 0.14 + DURATION_EPS {
+        3
+    } else if base <= 0.28 + DURATION_EPS {
+        2
+    } else if base <= 0.56 + DURATION_EPS {
+        1
     } else {
         0
     }
 }
 
 /// Duration in quarter notes to Jianpu duration style: underlines (0–3), suffix dot, suffix dashes.
-/// Half = 1 dash (note + dash), half dotted = 2 dashes (note + dash + dash), whole = 3 dashes (note + dash + dash + dash).
-/// When using dashes (half or longer), we render as 1/4 note + dashes only — no dot in the font string.
+/// Half = 1 dash (`X -`), dotted half = 2 dashes (`X - -`), whole = 3 dashes (`X - - -`),
+/// dotted whole = 5 dashes (`X - - - - -`) per GB/T 46845—2025 §6.3.8.6.
+/// When using dashes (half or longer), we render as 1/4 note + dashes only — no dot.
+pub(super) fn duration_to_jianpu_for_note(
+    duration_quarters: f64,
+    dot: bool,
+    note_type: Option<&str>,
+) -> (u8, bool, u8) {
+    let underlines = duration_to_underline_count_with_type(duration_quarters, dot, note_type);
+    let suffix_dashes = if duration_quarters >= 5.99 || (dot && duration_quarters >= 3.99) {
+        5 // dotted whole: 1/4 note + five dashes (§6.3.8.6b)
+    } else if duration_quarters >= 3.99 {
+        3 // whole: 1/4 note + three dashes
+    } else if duration_quarters >= 2.99 || (dot && duration_quarters >= 1.99) {
+        2 // 3 beats (dotted half): 1/4 note + two dashes (§6.3.8.6a)
+    } else if duration_quarters >= 1.99 {
+        1 // half: 1/4 note + one dash
+    } else {
+        0
+    };
+    let suffix_dot = if suffix_dashes > 0 { false } else { dot };
+    (underlines, suffix_dot, suffix_dashes)
+}
+
+/// Backward-compatible wrapper without `note_type`.
 pub(super) fn duration_to_jianpu(
     duration_quarters: f64,
     dot: bool,
 ) -> (u8, bool, u8) {
-    let underlines = duration_to_underline_count(duration_quarters);
-    let suffix_dashes = if duration_quarters >= 3.99 {
-        3 // whole: one 1/4 note + three dashes
-    } else if duration_quarters >= 2.99 || (dot && duration_quarters >= 1.99) {
-        2 // 3 beats (dotted half or 3/4 full-measure rest): one 1/4 note + two dashes
-    } else if duration_quarters >= 1.99 {
-        1 // half: one 1/4 note + one dash
-    } else {
-        0
-    };
-    // Half / half dotted / whole render as 1/4 + dashes only; no dot after the digit.
-    let suffix_dot = if suffix_dashes > 0 { false } else { dot };
-    (underlines, suffix_dot, suffix_dashes)
+    duration_to_jianpu_for_note(duration_quarters, dot, None)
+}
+
+/// Duration in quarter notes to Jianpu rest style per GB/T 46845—2025 §6.3.7.2 & §6.3.8.5–6:
+/// returns `(underlines, suffix_dot, extra_zeros)`.
+/// Rests NEVER use dashes (`-`); rests longer than a quarter repeat `0` (`0 0`, `0 0 0`, `0 0 0 0`).
+pub(super) fn rest_to_jianpu(
+    duration_quarters: f64,
+    dot: bool,
+    note_type: Option<&str>,
+) -> (u8, bool, u8) {
+    duration_to_jianpu_for_note(duration_quarters, dot, note_type)
 }
 
 /// Slot count for width estimation and even spacing: whole = 4, half dotted = 3, half = 2,
@@ -316,7 +381,34 @@ fn draw_jianpu_flat(svg: &mut SvgBuilder, cx: f64, cy: f64, s: f64) {
     svg.path(&d, "none", NOTE_COLOR, sw);
 }
 
-/// Draw accidental symbol(s) (`^`, `_`, `^^`, `__`) to the upper-left of a jianpu digit.
+/// Draw a compact SVG natural sign (`♮`) centered around (cx, cy), scaled by `s`.
+fn draw_jianpu_natural(svg: &mut SvgBuilder, cx: f64, cy: f64, s: f64) {
+    let sw = (0.9 * s).max(0.55);
+    let dx = 1.4 * s;
+    let bar_h = 1.5 * s;
+    let stem_ext = 4.2 * s;
+    // Left vertical stem extends upward; right vertical stem extends downward.
+    svg.line(cx - dx, cy - stem_ext, cx - dx, cy + bar_h, NOTE_COLOR, sw);
+    svg.line(cx + dx, cy - bar_h, cx + dx, cy + stem_ext, NOTE_COLOR, sw);
+    // Two slightly slanted crossbars.
+    svg.line(cx - dx, cy - bar_h + 0.4 * s, cx + dx, cy - bar_h - 0.4 * s, NOTE_COLOR, sw * 1.25);
+    svg.line(cx - dx, cy + bar_h + 0.4 * s, cx + dx, cy + bar_h - 0.4 * s, NOTE_COLOR, sw * 1.25);
+}
+
+/// Draw a compact SVG double-sharp sign (`𝄪`) centered around (cx, cy), scaled by `s`.
+fn draw_jianpu_double_sharp(svg: &mut SvgBuilder, cx: f64, cy: f64, s: f64) {
+    let sw = (0.95 * s).max(0.55);
+    let r = 2.6 * s;
+    svg.line(cx - r, cy - r, cx + r, cy + r, NOTE_COLOR, sw);
+    svg.line(cx - r, cy + r, cx + r, cy - r, NOTE_COLOR, sw);
+    let dot_r = (0.9 * s).max(0.5);
+    svg.circle(cx - r, cy - r, dot_r, NOTE_COLOR);
+    svg.circle(cx + r, cy - r, dot_r, NOTE_COLOR);
+    svg.circle(cx - r, cy + r, dot_r, NOTE_COLOR);
+    svg.circle(cx + r, cy + r, dot_r, NOTE_COLOR);
+}
+
+/// Draw accidental symbol(s) (`^`, `_`, `^^`, `__`, `n`) to the upper-left of a jianpu digit (§6.2.5.3).
 fn draw_jianpu_accidental(
     svg: &mut SvgBuilder,
     nx: f64,
@@ -330,15 +422,26 @@ fn draw_jianpu_accidental(
     match acc {
         "^" => draw_jianpu_sharp(svg, nx - font_size * 0.38, cy, s),
         "_" => draw_jianpu_flat(svg, nx - font_size * 0.50, cy, s),
-        "^^" => {
-            draw_jianpu_sharp(svg, nx - font_size * 0.38, cy, s * 0.85);
-            draw_jianpu_sharp(svg, nx - font_size * 0.62, cy, s * 0.85);
-        }
+        "n" => draw_jianpu_natural(svg, nx - font_size * 0.38, cy, s),
+        "^^" => draw_jianpu_double_sharp(svg, nx - font_size * 0.42, cy, s),
         "__" => {
             draw_jianpu_flat(svg, nx - font_size * 0.50, cy, s * 0.85);
             draw_jianpu_flat(svg, nx - font_size * 0.84, cy, s * 0.85);
         }
         _ => {}
+    }
+}
+
+/// Top Y coordinate of a jianpu digit including any high octave dots above it.
+/// Used to position ties, slurs, and tuplet brackets cleanly above high octave dots (§6.3.9.2, §6.3.12.6, §7.10.6).
+pub(super) fn jianpu_note_top_y(note_y: f64, octave_dots: i32, font_size: f64) -> f64 {
+    let s = font_size / JIANPU_FONT_SIZE;
+    if octave_dots > 0 {
+        let dot_r = (1.7 * s).max(0.9);
+        let dot_step = 4.2 * s;
+        note_y - font_size * 0.56 - dot_step * ((octave_dots - 1) as f64) - dot_r
+    } else {
+        note_y - font_size * 0.50
     }
 }
 
@@ -422,33 +525,95 @@ fn jianpu_chord_layout(count: usize) -> (f64, f64) {
     (JIANPU_FONT_SIZE, step)
 }
 
-/// Draw continuous underline spans (1 = eighth, 2 = sixteenth, 3 = 32nd) across consecutive notes.
-/// Each item is `(x, underlines, bottom_y)` where `bottom_y` is the baseline just under the lowest digit at `x`.
-fn draw_jianpu_underlines(svg: &mut SvgBuilder, items: &[(f64, u8, f64)], font_size: f64) {
+/// Compute the beat-group index for an onset `beat` (in quarter notes) at underline `level` (1=8th, 2=16th, 3=32nd)
+/// according to GB/T 46845—2025 §6.3.13 (时值组合法) and §5.11.2.3(b):
+/// - Simple meters (3/4, 4/4, 2/2, etc.): break underlines at every quarter-note beat (`1.0`).
+/// - 2/4 special case (§6.3.13.4b): continuous eighth notes (level 1) may connect across the measure (`2.0`);
+///   16ths/32nds (level >= 2) break at each quarter-note beat (`1.0`).
+/// - Compound meters (6/8, 9/8, 12/8, §6.3.13.5): group by dotted-quarter beat (`1.5` quarters = 3 eighths).
+/// - 3/8: single group of `1.5` quarters.
+/// - Mixed meters (§6.3.13.6): 5/8 groups as `3+2` (boundary at `1.5`); 7/8 groups as `2+2+3` (boundaries at `1.0`, `2.0`).
+pub(super) fn beat_group_index(
+    beat: f64,
+    time: Option<&crate::model::TimeSignature>,
+    level: u8,
+) -> i32 {
+    let b = (beat + 1e-4).max(0.0);
+    if let Some(t) = time {
+        match (t.beats, t.beat_type) {
+            (2, 4) => {
+                if level == 1 {
+                    (b / 2.0).floor() as i32
+                } else {
+                    b.floor() as i32
+                }
+            }
+            (beats, 8) if beats >= 3 && beats % 3 == 0 => {
+                // 3/8, 6/8, 9/8, 12/8: 3 eighths = 1.5 quarter notes per compound beat
+                (b / 1.5).floor() as i32
+            }
+            (5, 8) => {
+                // 5/8: 3+2 eighths -> [0..1.5), [1.5..2.5)
+                if b < 1.5 { 0 } else { 1 }
+            }
+            (7, 8) => {
+                // 7/8: 2+2+3 eighths -> [0..1.0), [1.0..2.0), [2.0..3.5)
+                if b < 1.0 { 0 } else if b < 2.0 { 1 } else { 2 }
+            }
+            _ => b.floor() as i32,
+        }
+    } else {
+        b.floor() as i32
+    }
+}
+
+/// Draw continuous underline spans (1 = eighth, 2 = sixteenth, 3 = 32nd) across consecutive notes
+/// within the same beat group per GB/T 46845—2025 §6.3.13 & §5.11.2.3(b).
+/// Each item is `(x, underlines, bottom_y, beat)` where `bottom_y` is just under the lowest digit at `x`.
+fn draw_jianpu_underlines(
+    svg: &mut SvgBuilder,
+    items: &[(f64, u8, f64, f64)],
+    font_size: f64,
+    time: Option<&crate::model::TimeSignature>,
+) {
     let s = font_size / JIANPU_FONT_SIZE;
     let pad = 6.5 * s;
     let step = 3.5 * s;
     let sw = (1.5 * s).max(0.8);
 
+    let flush_run = |svg: &mut SvgBuilder, start: usize, end: usize, level: u8| {
+        let x1 = items[start].0 - pad;
+        let x2 = items[end].0 + pad;
+        let base_y = items[start..=end]
+            .iter()
+            .map(|it| it.2)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ly = base_y + step * ((level - 1) as f64);
+        svg.line(x1, ly, x2, ly, NOTE_COLOR, sw);
+    };
+
     for level in 1u8..=3u8 {
         let mut run_start: Option<usize> = None;
-        for i in 0..=items.len() {
-            let on = i < items.len() && items[i].1 >= level;
-            if on && run_start.is_none() {
-                run_start = Some(i);
-            } else if !on {
+        for i in 0..items.len() {
+            let on = items[i].1 >= level;
+            if on {
                 if let Some(start) = run_start {
-                    let x1 = items[start].0 - pad;
-                    let x2 = items[i - 1].0 + pad;
-                    let base_y = items[start..i]
-                        .iter()
-                        .map(|it| it.2)
-                        .fold(f64::NEG_INFINITY, f64::max);
-                    let ly = base_y + step * ((level - 1) as f64);
-                    svg.line(x1, ly, x2, ly, NOTE_COLOR, sw);
-                    run_start = None;
+                    let prev_group = beat_group_index(items[i - 1].3, time, level);
+                    let cur_group = beat_group_index(items[i].3, time, level);
+                    if cur_group != prev_group {
+                        flush_run(svg, start, i - 1, level);
+                        run_start = Some(i);
+                    }
+                } else {
+                    run_start = Some(i);
                 }
+            } else if let Some(start) = run_start {
+                flush_run(svg, start, i - 1, level);
+                run_start = None;
             }
+        }
+        if let Some(start) = run_start {
+            flush_run(svg, start, items.len() - 1, level);
         }
     }
 }
@@ -470,6 +635,15 @@ fn key_label_text(key_fifths: i32, key_mode: Option<&str>) -> String {
         _ => "",
     };
     format!("1 = {}{}", pitch_class_to_name(tonic), mode_suffix)
+}
+
+/// Whether jianpu shows the `1 = X` key label (GB/T 46845—2025 §6.2.9.2).
+///
+/// Shown only for untransposed scores. On a transposed score the digits are
+/// relative to the concert key and the sharps/flats/octave dots carry the
+/// transposition, so a fixed `1 = X` would contradict the notation.
+pub(super) fn show_key_label(score: &Score) -> bool {
+    score.transposed_by == 0
 }
 
 /// Draw the jianpu key label (e.g. "1 = C", "1 = Am") at (x, y). Used for measure 0 and mid-score key changes.
@@ -673,6 +847,34 @@ pub(super) fn jianpu_note_y_positions_for_ties(
     ys
 }
 
+/// Top Y position (above digit and any high octave dots) for each note on this staff,
+/// used by ties, slurs, and tuplets so curves and brackets never collide with high octave dots.
+pub(super) fn jianpu_note_top_ys(
+    measure: &crate::model::Measure,
+    staff_filter: i32,
+    note_y_positions: &[f64],
+    key_fifths_for_degree: i32,
+    key_mode: Option<&str>,
+) -> Vec<f64> {
+    measure
+        .notes
+        .iter()
+        .enumerate()
+        .map(|(i, note)| {
+            let ny = note_y_positions.get(i).copied().unwrap_or(0.0);
+            if note.staff.unwrap_or(1) != staff_filter || note.rest {
+                return jianpu_note_top_y(ny, 0, JIANPU_FONT_SIZE);
+            }
+            let octave_dots = note
+                .pitch
+                .as_ref()
+                .map(|p| pitch_to_jianpu_parts(p, key_fifths_for_degree, key_mode).1)
+                .unwrap_or(0);
+            jianpu_note_top_y(ny, octave_dots, JIANPU_FONT_SIZE)
+        })
+        .collect()
+}
+
 /// Render one measure of Jianpu: key label (first measure), then one `<text>` per note/rest (same pattern as lyrics).
 /// Uses the same `note_positions` and same index `i` as lyrics; we center every note head at nx using a single
 /// note-head width (excluding duration suffix), so lyrics centered at nx align with the note.
@@ -688,6 +890,7 @@ pub(super) fn render_jianpu_measure(
     key_fifths: i32,
     key_fifths_for_degree: i32,
     key_mode: Option<&str>,
+    time: Option<&crate::model::TimeSignature>,
     divisions: i32,
     note_positions: &[f64],
     beat_x_map: &[(f64, f64)],
@@ -756,9 +959,13 @@ pub(super) fn render_jianpu_measure(
     // Render each note/chord/rest as SVG marks + serif digit; collect underline spans per voice
     // so stacked polyphonic voices (e.g. Soprano + Alto on one staff) each get their own duration
     // underlines rather than only underlining the bottommost voice.
+    // Track measure-scoped accidentals per `(voice, degree, octave_dots)` per GB/T 46845—2025 §6.2.5.4:
+    // accidentals apply to subsequent same-octave notes in the same measure and cancel with `♮`.
     const X_EPS: f64 = 0.5;
-    let mut underline_items_by_voice: std::collections::BTreeMap<i32, Vec<(f64, u8, f64)>> =
+    let mut underline_items_by_voice: std::collections::BTreeMap<i32, Vec<(f64, u8, f64, f64)>> =
         std::collections::BTreeMap::new();
+    let mut active_accidental: std::collections::HashMap<(i32, u8, i32), i8> =
+        std::collections::HashMap::new();
     let mut i = 0;
     while i < measure.notes.len() {
         let note = &measure.notes[i];
@@ -791,18 +998,67 @@ pub(super) fn render_jianpu_measure(
             .copied()
             .partition(|&k| measure.notes[k].grace);
 
+        let positioned_notes =
+            jianpu_group_note_ys(measure, &main_indices, &voice_layout, jianpu_center_y);
+
         if !grace_indices.is_empty() {
-            // Place any grace notes at this position above the main note.
-            let main_top = jianpu_center_y - JIANPU_FONT_SIZE / 2.0;
-            let grace_y = main_top - JIANPU_GRACE_FONT_SIZE / 2.0 - JIANPU_GRACE_MAIN_GAP;
-            for &k in &grace_indices {
+            // Render leading grace note(s) (`倚音`) per GB/T 46845—2025 §7.5.2.1:
+            // small 16th note(s) (2 underlines) at the upper-left of the principal note,
+            // with an elbow-curved slur line from beneath the underlines to the principal note.
+            let principal_y = positioned_notes
+                .first()
+                .map(|&(_, _, ny, _)| ny)
+                .unwrap_or(jianpu_center_y);
+            let grace_y = principal_y - JIANPU_FONT_SIZE * 0.42 - JIANPU_GRACE_MAIN_GAP;
+            let grace_count = grace_indices.len();
+            let grace_step = 8.5;
+            let grace_right_x = nx - 11.5;
+            let mut grace_underlines_vec: Vec<(f64, u8, f64, f64)> = Vec::new();
+            for (g_idx, &k) in grace_indices.iter().enumerate() {
                 let grace_note = &measure.notes[k];
                 if let Some(ref pitch) = grace_note.pitch {
-                    let gx = note_positions[k];
-                    let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
-                    draw_jianpu_note(svg, gx, grace_y, JIANPU_GRACE_FONT_SIZE, digit, octave_dots, accidental, 1, false);
-                    draw_jianpu_underlines(svg, &[(gx, 1, grace_y + JIANPU_GRACE_FONT_SIZE * 0.48)], JIANPU_GRACE_FONT_SIZE);
+                    let gx = grace_right_x - ((grace_count - 1 - g_idx) as f64) * grace_step;
+                    let (digit, octave_dots, accidental) =
+                        pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
+                    draw_jianpu_note(
+                        svg,
+                        gx,
+                        grace_y,
+                        JIANPU_GRACE_FONT_SIZE,
+                        digit,
+                        octave_dots,
+                        accidental,
+                        2,
+                        false,
+                    );
+                    grace_underlines_vec.push((
+                        gx,
+                        2,
+                        grace_y + JIANPU_GRACE_FONT_SIZE * 0.48,
+                        0.0,
+                    ));
                 }
+            }
+            if !grace_underlines_vec.is_empty() {
+                draw_jianpu_underlines(svg, &grace_underlines_vec, JIANPU_GRACE_FONT_SIZE, None);
+                // Elbow-curved slur from beneath center of grace underlines toward principal note.
+                let mid_gx = (grace_underlines_vec.first().unwrap().0
+                    + grace_underlines_vec.last().unwrap().0)
+                    / 2.0;
+                let s = JIANPU_GRACE_FONT_SIZE / JIANPU_FONT_SIZE;
+                let start_y = grace_y + JIANPU_GRACE_FONT_SIZE * 0.48 + 3.5 * s + 1.5;
+                let end_x = nx - 5.0;
+                let end_y = principal_y - 3.0;
+                let elbow_d = format!(
+                    "M{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1}",
+                    mid_gx,
+                    start_y,
+                    mid_gx,
+                    end_y + 1.5,
+                    end_x,
+                    end_y
+                );
+                svg.path(&elbow_d, "none", NOTE_COLOR, 0.9);
             }
             if main_indices.is_empty() {
                 i += 1;
@@ -810,17 +1066,37 @@ pub(super) fn render_jianpu_measure(
             }
         }
 
-        let positioned_notes =
-            jianpu_group_note_ys(measure, &main_indices, &voice_layout, jianpu_center_y);
-
         // Draw pitched notes on their voice lanes (with same-voice chords stacked within the band).
         let font_size = JIANPU_FONT_SIZE;
         for (note_idx, voice, ny, is_voice_bottom) in &positioned_notes {
             let pn = &measure.notes[*note_idx];
             let pn_dur_q = pn.duration as f64 / div;
-            let (pn_underlines, pn_dot, pn_dashes) = duration_to_jianpu(pn_dur_q, pn.dot);
+            let (pn_underlines, pn_dot, pn_dashes) =
+                duration_to_jianpu_for_note(pn_dur_q, pn.dot, pn.note_type.as_deref());
+            let pn_beat = note_beats.get(*note_idx).copied().unwrap_or(0.0);
             if let Some(ref pitch) = pn.pitch {
-                let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
+                let (digit, octave_dots, offset) =
+                    pitch_to_jianpu_parts(pitch, key_fifths_for_degree, key_mode);
+                let acc_key = (*voice, digit, octave_dots);
+                let prev_offset = active_accidental.get(&acc_key).copied();
+                let accidental: Option<&str> = if pn.tie_stop && prev_offset.is_none() {
+                    // Tied across a barline (§6.2.5.4c): accidental carries over without re-notating,
+                    // and if the same pitch recurs after the tie ends (§6.2.5.4e) it will be re-notated.
+                    None
+                } else {
+                    let prev = prev_offset.unwrap_or(0);
+                    if offset != prev {
+                        active_accidental.insert(acc_key, offset);
+                        if offset == 0 {
+                            Some("n")
+                        } else {
+                            let sym = accidental_symbol(offset);
+                            if sym.is_empty() { None } else { Some(sym) }
+                        }
+                    } else {
+                        None
+                    }
+                };
                 let note_underlines = if *is_voice_bottom { pn_underlines } else { 0 };
                 draw_jianpu_note(svg, nx, *ny, font_size, digit, octave_dots, accidental, note_underlines, pn_dot);
             }
@@ -828,17 +1104,16 @@ pub(super) fn render_jianpu_measure(
                 underline_items_by_voice
                     .entry(*voice)
                     .or_default()
-                    .push((nx, pn_underlines, *ny + font_size * 0.48));
+                    .push((nx, pn_underlines, *ny + font_size * 0.48, pn_beat));
             }
-            let pn_beat = note_beats.get(*note_idx).copied().unwrap_or(0.0);
             for k in 0..pn_dashes {
                 let dash_x = dash_x_for_beat(pn_beat + 1.0 + k as f64, nx);
                 draw_jianpu_dash(svg, dash_x, *ny, font_size);
             }
         }
 
-        // Draw rests on each active voice's own lane so multi-voice measures render per-voice `0`s
-        // instead of collapsing simultaneous rests into a single centered `0`.
+        // Draw rests on each active voice's own lane per GB/T 46845—2025 §6.3.7.2 & §6.3.8.5–6:
+        // Rests NEVER use dashes (`-`); rests longer than a quarter repeat `0` (`0 0`, `0 0 0`, `0 0 0 0`).
         // Rest-only secondary voices (not present in `voice_layout`) are suppressed when another
         // voice on this staff is already sustaining a pitched note across this beat.
         let rest_indices: Vec<usize> = main_indices
@@ -852,16 +1127,17 @@ pub(super) fn render_jianpu_measure(
                 let lead_idx = rest_indices[0];
                 let lead_rest = &measure.notes[lead_idx];
                 let duration_quarters = lead_rest.duration as f64 / div;
-                let (underlines, dot, dashes) = duration_to_jianpu(duration_quarters, lead_rest.dot);
+                let (underlines, dot, extra_zeros) =
+                    rest_to_jianpu(duration_quarters, lead_rest.dot, lead_rest.note_type.as_deref());
+                let rest_beat = note_beats.get(lead_idx).copied().unwrap_or(0.0);
                 draw_jianpu_note(svg, nx, jianpu_center_y, font_size, 0, 0, None, underlines, dot);
                 underline_items_by_voice
                     .entry(lead_rest.voice.unwrap_or(TOP_VOICE))
                     .or_default()
-                    .push((nx, underlines, jianpu_center_y + font_size * 0.48));
-                let rest_beat = note_beats.get(lead_idx).copied().unwrap_or(0.0);
-                for k in 0..dashes {
-                    let dash_x = dash_x_for_beat(rest_beat + 1.0 + k as f64, nx);
-                    draw_jianpu_dash(svg, dash_x, jianpu_center_y, font_size);
+                    .push((nx, underlines, jianpu_center_y + font_size * 0.48, rest_beat));
+                for k in 0..extra_zeros {
+                    let zero_x = dash_x_for_beat(rest_beat + 1.0 + k as f64, nx);
+                    draw_jianpu_note(svg, zero_x, jianpu_center_y, font_size, 0, 0, None, 0, false);
                 }
             } else {
                 let mut seen_rest_voices: std::collections::HashSet<i32> =
@@ -890,22 +1166,23 @@ pub(super) fn render_jianpu_measure(
                         jianpu_center_y
                     };
                     let duration_quarters = rest_note.duration as f64 / div;
-                    let (underlines, dot, dashes) =
-                        duration_to_jianpu(duration_quarters, rest_note.dot);
+                    let (underlines, dot, extra_zeros) =
+                        rest_to_jianpu(duration_quarters, rest_note.dot, rest_note.note_type.as_deref());
                     draw_jianpu_note(svg, nx, ny, font_size, 0, 0, None, underlines, dot);
                     underline_items_by_voice
                         .entry(voice)
                         .or_default()
-                        .push((nx, underlines, ny + font_size * 0.48));
-                    for k in 0..dashes {
-                        let dash_x = dash_x_for_beat(rest_beat + 1.0 + k as f64, nx);
-                        draw_jianpu_dash(svg, dash_x, ny, font_size);
+                        .push((nx, underlines, ny + font_size * 0.48, rest_beat));
+                    for k in 0..extra_zeros {
+                        let zero_x = dash_x_for_beat(rest_beat + 1.0 + k as f64, nx);
+                        draw_jianpu_note(svg, zero_x, ny, font_size, 0, 0, None, 0, false);
                     }
                 }
             }
         }
 
-        // If this group is the start of a tuplet, draw bracket (tie) at the top with the number on it.
+        // If this group is the start of a tuplet, draw a split bracket above the notes and any
+        // high octave dots with an italic Arabic numeral centered in the opening (§6.3.12.2, §6.3.12.6).
         let first_in_group = group_indices.iter().min().copied().unwrap_or(i);
         if let Some((tuplet_indices, actual_notes)) = tuplet_groups.iter().find(|(indices, _)| !indices.is_empty() && indices[0] == first_in_group) {
             let last_idx = *tuplet_indices.last().unwrap_or(&first_in_group);
@@ -914,24 +1191,54 @@ pub(super) fn render_jianpu_measure(
                 let x_last = note_positions[last_idx];
                 let center_x = (x_first + x_last) / 2.0;
                 const JIANPU_TUPLET_FONT: f64 = 11.0;
-                const JIANPU_TUPLET_ABOVE: f64 = 26.0;  // bracket above the digits/octave dots
-                const JIANPU_TUPLET_BRACKET_PAD: f64 = 4.0;
+                const JIANPU_TUPLET_BRACKET_PAD: f64 = 5.0;
                 const JIANPU_TUPLET_BRACKET_HOOK: f64 = 5.0;
-                let bracket_y = jianpu_center_y - JIANPU_TUPLET_ABOVE;
+                // Place bracket cleanly above the highest note + high octave dots in the tuplet group.
+                let min_top_y = tuplet_indices
+                    .iter()
+                    .map(|&t_idx| {
+                        let tn = &measure.notes[t_idx];
+                        let t_voice = tn.voice.unwrap_or(TOP_VOICE);
+                        let lane_y = voice_layout
+                            .voice_center_y
+                            .get(&t_voice)
+                            .copied()
+                            .unwrap_or(jianpu_center_y);
+                        let oct_dots = tn
+                            .pitch
+                            .as_ref()
+                            .map(|p| pitch_to_jianpu_parts(p, key_fifths_for_degree, key_mode).1)
+                            .unwrap_or(0);
+                        jianpu_note_top_y(lane_y, oct_dots, JIANPU_FONT_SIZE)
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                let bracket_y = if min_top_y.is_finite() {
+                    min_top_y - 9.0
+                } else {
+                    jianpu_center_y - 26.0
+                };
                 let x_left = x_first - JIANPU_TUPLET_BRACKET_PAD;
                 let x_right = x_last + JIANPU_TUPLET_BRACKET_PAD;
-                svg.line(x_left, bracket_y, x_right, bracket_y, NOTE_COLOR, 1.0);
+                let num_str = actual_notes.to_string();
+                let gap_half = (num_str.len() as f64 * 4.5 + 3.0).min((x_right - x_left) * 0.35);
+                if center_x - gap_half > x_left {
+                    svg.line(x_left, bracket_y, center_x - gap_half, bracket_y, NOTE_COLOR, 1.0);
+                }
+                if center_x + gap_half < x_right {
+                    svg.line(center_x + gap_half, bracket_y, x_right, bracket_y, NOTE_COLOR, 1.0);
+                }
                 svg.line(x_left, bracket_y, x_left, bracket_y + JIANPU_TUPLET_BRACKET_HOOK, NOTE_COLOR, 1.0);
                 svg.line(x_right, bracket_y, x_right, bracket_y + JIANPU_TUPLET_BRACKET_HOOK, NOTE_COLOR, 1.0);
-                let num_str = actual_notes.to_string();
-                svg.text(
+                svg.styled_text(
                     center_x,
-                    bracket_y - 2.0,
+                    bracket_y,
                     &num_str,
                     JIANPU_TUPLET_FONT,
                     "normal",
                     NOTE_COLOR,
                     "middle",
+                    None,
+                    Some("italic"),
                     Some("middle"),
                 );
             }
@@ -941,6 +1248,6 @@ pub(super) fn render_jianpu_measure(
     }
 
     for items in underline_items_by_voice.values() {
-        draw_jianpu_underlines(svg, items, JIANPU_FONT_SIZE);
+        draw_jianpu_underlines(svg, items, JIANPU_FONT_SIZE, time);
     }
 }

@@ -7,8 +7,11 @@ use super::notes::compute_note_x_positions_with_collision_offsets;
 
 const SLUR_COLOR: &str = "#1a1a1a";
 const SLUR_NOTEHEAD_Y_OFFSET: f64 = 3.0;
-/// Extra upward offset for jianpu slurs so endpoints sit above the 22px digit (and octave dot).
-const JIANPU_SLUR_Y_OFFSET: f64 = 15.5;
+/// Extra upward offset for jianpu slurs above `note_top_y` (already above digit & high octave dots).
+const JIANPU_SLUR_TOP_PAD: f64 = 2.0;
+/// Extra vertical lift when a slur overlaps a tie (double slur, GB/T 46845—2025 §7.10.2.2a)
+/// so the tie sits below and the slur arches cleanly over it.
+const JIANPU_DOUBLE_SLUR_LIFT: f64 = 9.0;
 const SLUR_ENDPOINT_THICKNESS: f64 = 0.5;
 const SLUR_MID_THICKNESS: f64 = 1.5;
 const SLUR_HEIGHT_FACTOR: f64 = 0.15;
@@ -197,20 +200,21 @@ fn render_slur(
     svg.path(&path, SLUR_COLOR, "none", 0.0);
 }
 
-/// Collect and render slurs for jianpu: uses precomputed note x and y positions
-/// and draws slurs above the numerals (voice 1 only, matching jianpu melody rendering).
+/// Collect and render slurs for jianpu: uses precomputed note x and top-y positions
+/// (top-y already sits above digits and any high octave dots per GB/T 46845—2025 §7.10.6).
+/// Tracks interior note heights and lifts slurs over ties (double slur, §7.10.2.2a).
 pub(super) fn collect_and_render_slurs_for_measure_jianpu(
     svg: &mut SvgBuilder,
     measure: &Measure,
     staff_y: f64,
     staff_filter: Option<i32>,
     note_positions: &[f64],
-    note_y_positions: &[f64],
+    note_top_ys: &[f64],
     open_slurs: &mut std::collections::HashMap<i32, SlurStart>,
 ) {
     if measure.notes.is_empty()
         || note_positions.len() != measure.notes.len()
-        || note_y_positions.len() != measure.notes.len()
+        || note_top_ys.len() != measure.notes.len()
     {
         return;
     }
@@ -219,11 +223,28 @@ pub(super) fn collect_and_render_slurs_for_measure_jianpu(
         if let Some(sf) = staff_filter {
             if note.staff.unwrap_or(1) != sf { continue; }
         }
-        if note.slurs.is_empty() || note.rest { continue; }
+        if note.rest { continue; }
 
         let nx = note_positions[i];
-        let note_y = note_y_positions[i] - JIANPU_SLUR_Y_OFFSET;
+        let has_tie = note.tie_start || note.tie_stop;
+        let base_top = note_top_ys[i] - JIANPU_SLUR_TOP_PAD;
+        let clearance_y = if has_tie { base_top - JIANPU_DOUBLE_SLUR_LIFT } else { base_top };
 
+        // Record this note's upper extent (including high octave dots & ties) against open slurs.
+        if !note.grace {
+            for open in open_slurs.values_mut() {
+                if clearance_y < open.interior_min_y {
+                    open.interior_min_y = clearance_y;
+                }
+                if clearance_y > open.interior_max_y {
+                    open.interior_max_y = clearance_y;
+                }
+            }
+        }
+
+        if note.slurs.is_empty() { continue; }
+
+        let note_y = clearance_y;
         let mut sorted_events: Vec<&crate::model::SlurEvent> = note.slurs.iter().collect();
         sorted_events.sort_by(|a, b| {
             let order = |t: &str| if t == "stop" { 0 } else { 1 };

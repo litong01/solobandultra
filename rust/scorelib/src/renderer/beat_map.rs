@@ -212,10 +212,9 @@ pub(super) fn build_jianpu_measure_grid(
         let div = divisions[part_idx].max(1) as f64;
         let allowed_staves = staff_filters[part_idx];
 
+        let mut grace_count_at_col: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
         for (i, note) in notes.iter().enumerate() {
-            if note.grace {
-                continue;
-            }
             let staff_num = note.staff.unwrap_or(1);
             if !allowed_staves.is_empty() && !allowed_staves.contains(&(staff_num as usize)) {
                 continue;
@@ -224,23 +223,42 @@ pub(super) fn build_jianpu_measure_grid(
             let Some(ci) = beats.iter().position(|&u| (u - bt).abs() < BEAT_EPS) else {
                 continue;
             };
+            if note.grace {
+                let cnt = grace_count_at_col.entry(ci).or_insert(0);
+                *cnt += 1;
+                // Reserve left clearance for upper-left grace note(s) (§7.5.2.1, §5.11.3.2i).
+                left_ext[ci] = left_ext[ci].max(16.0 + (*cnt - 1) as f64 * 8.5);
+                continue;
+            }
 
             left_ext[ci] = left_ext[ci].max(7.0);
             right_ext[ci] = right_ext[ci].max(7.0);
 
             let dur_q = note.duration as f64 / div;
-            let (_, suffix_dot, _) = jianpu::duration_to_jianpu(dur_q, note.dot);
+            let (_, suffix_dot, extra_slots) =
+                jianpu::duration_to_jianpu_for_note(dur_q, note.dot, note.note_type.as_deref());
             if suffix_dot {
                 right_ext[ci] = right_ext[ci].max(12.0);
+            }
+            if note.rest && extra_slots > 0 {
+                // Rests longer than a quarter repeat `0` digits (§6.3.7.2), so reserve digit width
+                // at each repeated-zero beat column rather than narrower dash width.
+                for k in 0..extra_slots {
+                    let z_bt = bt + 1.0 + k as f64;
+                    if let Some(zci) = beats.iter().position(|&u| (u - z_bt).abs() < BEAT_EPS) {
+                        left_ext[zci] = left_ext[zci].max(7.0);
+                        right_ext[zci] = right_ext[zci].max(7.0);
+                    }
+                }
             }
 
             if !note.rest {
                 if let Some(ref pitch) = note.pitch {
                     let (_, _, acc) = jianpu::pitch_to_jianpu(pitch, key_fifths, key_mode);
                     match acc {
-                        Some("^") => left_ext[ci] = left_ext[ci].max(11.5),
+                        Some("^") | Some("n") => left_ext[ci] = left_ext[ci].max(11.5),
                         Some("_") => left_ext[ci] = left_ext[ci].max(14.0),
-                        Some("^^") => left_ext[ci] = left_ext[ci].max(16.0),
+                        Some("^^") => left_ext[ci] = left_ext[ci].max(14.0),
                         Some("__") => left_ext[ci] = left_ext[ci].max(20.0),
                         _ => {}
                     }

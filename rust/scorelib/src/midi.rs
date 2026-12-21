@@ -841,6 +841,7 @@ mod tests {
             software: None,
             defaults: None,
             parts: vec![part],
+            transposed_by: 0,
         };
 
         let unrolled: Vec<UnrolledMeasure> = (0..2)

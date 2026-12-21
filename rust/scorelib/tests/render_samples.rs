@@ -159,8 +159,14 @@ fn render_jianpu_with_transpose() {
     let svg = render_file_to_svg(&path, None, 2, None, true).expect("Failed to render transposed jianpu");
 
     assert!(svg.starts_with("<svg"));
-    assert!(svg.contains("1 = "), "Key label should appear");
+    // Transposed scores omit the `1 = X` label: digits are relative to the concert key and
+    // accidentals/octave dots carry the transposition, so a fixed key label would contradict them.
+    assert!(!svg.contains("1 = "), "Key label must be omitted when transposed");
     assert!(svg.matches("<ellipse").count() <= 2, "Jianpu should not draw staff noteheads");
+
+    // Untransposed render of the same piece keeps the label.
+    let untransposed = render_file_to_svg(&path, None, 0, None, true).expect("Failed to render jianpu");
+    assert!(untransposed.contains("1 = "), "Key label should appear at zero transpose");
 }
 
 #[test]
@@ -498,15 +504,20 @@ fn render_three_four_untyped_measure_rest_in_staff_and_jianpu() {
     );
 
     let jianpu_svg = scorelib::render_score_to_svg(&score, Some(600.0), None, true, 0);
-    assert!(jianpu_svg.contains(">0<"), "jianpu mode must render rest digit 0");
-    // Jianpu dashes are drawn as horizontal <line> elements with stroke-width="1.8".
+    // Per GB/T 46845—2025 §6.3.7.2 & §6.3.8.6(d), rests never use dashes:
+    // a 3-beat measure rest in 3/4 is rendered as three quarter rests `0 0 0`.
+    let zero_count = extract_jianpu_digit_coords(&jianpu_svg, "0").len();
+    assert_eq!(
+        zero_count, 3,
+        "jianpu mode must render three quarter rests (`0 0 0`) for a 3-beat measure rest, got {zero_count}"
+    );
     let dash_lines = jianpu_svg
         .lines()
         .filter(|l| l.contains("<line ") && l.contains(r#"stroke-width="1.8""#))
         .count();
     assert_eq!(
-        dash_lines, 2,
-        "jianpu mode must draw 2 dashes (`0 - -`) for a 3-beat measure rest, got {dash_lines}"
+        dash_lines, 0,
+        "jianpu mode must not draw dashes on rests (GB/T 46845 §6.3.7.2), got {dash_lines}"
     );
 }
 
@@ -1026,3 +1037,172 @@ fn render_all_sheetmusic_corpus_matrix() {
     }
     println!("✓ Corpus matrix passed: {} files, {} SVG renders verified", files.len(), total_renders);
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+// GB/T 46845—2025 Jianpu conformance tests
+// ═══════════════════════════════════════════════════════════════════════
+
+#[test]
+fn render_jianpu_gbt46845_underlines_break_at_beat_boundaries() {
+    // 4/4 measure with 8 eighth notes -> must draw 4 separate underline beams (1 per beat),
+    // NOT a single continuous bar-spanning underline (§6.3.13.4a, §5.11.2.3b).
+    let xml_44 = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+<part-list><score-part id="P1"><part-name>Flute</part-name></score-part></part-list>
+<part id="P1">
+  <measure number="1">
+    <attributes>
+      <divisions>2</divisions>
+      <key><fifths>0</fifths></key>
+      <time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef>
+    </attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>
+    <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>
+    <note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>
+    <note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>
+    <note><pitch><step>A</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>
+    <note><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>
+    <note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>
+  </measure>
+</part>
+</score-partwise>"#;
+    let score_44 = scorelib::parse_bytes(xml_44.as_bytes(), Some("musicxml")).expect("parse 4/4");
+    let svg_44 = render_score_to_svg(&score_44, Some(600.0), None, true, 0);
+    // Jianpu underlines are horizontal <line> elements with stroke-width="1.5".
+    let underline_count_44 = svg_44
+        .lines()
+        .filter(|l| l.contains("<line ") && l.contains(r#"stroke-width="1.5""#))
+        .count();
+    assert_eq!(
+        underline_count_44, 4,
+        "4/4 with 8 eighth notes must produce 4 beat-grouped underlines, got {underline_count_44}"
+    );
+
+    // 6/8 measure with 6 eighth notes -> 2 compound beats of 3 eighths (§6.3.13.5).
+    let xml_68 = xml_44
+        .replace("<beats>4</beats><beat-type>4</beat-type>", "<beats>6</beats><beat-type>8</beat-type>")
+        .replace("<note><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>\n    <note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>", "");
+    let score_68 = scorelib::parse_bytes(xml_68.as_bytes(), Some("musicxml")).expect("parse 6/8");
+    let svg_68 = render_score_to_svg(&score_68, Some(600.0), None, true, 0);
+    let underline_count_68 = svg_68
+        .lines()
+        .filter(|l| l.contains("<line ") && l.contains(r#"stroke-width="1.5""#))
+        .count();
+    assert_eq!(
+        underline_count_68, 2,
+        "6/8 with 6 eighth notes must produce 2 compound-beat underlines, got {underline_count_68}"
+    );
+}
+
+#[test]
+fn render_jianpu_gbt46845_long_rests_and_measure_scoped_accidentals() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+<part-list><score-part id="P1"><part-name>Violin</part-name></score-part></part-list>
+<part id="P1">
+  <measure number="1">
+    <attributes>
+      <divisions>4</divisions>
+      <key><fifths>0</fifths></key>
+      <time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef>
+    </attributes>
+    <note><rest/><duration>8</duration><voice>1</voice><type>half</type></note>
+    <note><rest/><duration>8</duration><voice>1</voice><type>half</type></note>
+  </measure>
+  <measure number="2">
+    <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type></note>
+    <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type></note>
+    <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type></note>
+    <note><pitch><step>B</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type></note>
+  </measure>
+</part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+    let svg = render_score_to_svg(&score, Some(700.0), None, true, 0);
+
+    // Measure 1: two half rests -> 4 quarter-rest `0` digits, 0 dashes (§6.3.7.2).
+    assert_eq!(extract_jianpu_digit_coords(&svg, "0").len(), 4, "two half rests must draw four `0`s");
+    assert_eq!(extract_jianpu_dash_coords(&svg).len(), 0, "rests must never draw dashes");
+
+    // Measure 2: F#4, F#4, F4, B4:
+    // - Sharp uses 4 lines with stroke-width="0.9"; Natural uses 2 vertical lines (0.9) + 2 crossbars (1.125).
+    // - Second F#4 suppresses redundant sharp (§6.2.5.4a); F4 gets natural sign (`♮`); B4 has no flat (§6.2.2).
+    let natural_crossbars = svg
+        .lines()
+        .filter(|l| l.contains("<line ") && l.contains(r#"stroke-width="1.1""#))
+        .count();
+    assert_eq!(natural_crossbars, 2, "cancelling F#4 -> F4 in same measure must draw one natural sign (2 crossbars)");
+    // B4 (major 7th) must not draw a flat path (`<path ... stroke="#000000" stroke-width="1.5"`).
+    assert!(
+        !svg.contains(r#"stroke-width="1.5" />"#) || svg.matches(r#"<path d="M"#).count() == 0,
+        "B4 in C major must not have a flat accidental"
+    );
+}
+
+#[test]
+fn render_jianpu_gbt46845_grace_note_16th_and_grand_staff_per_staff_barlines() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+<part id="P1">
+  <measure number="1">
+    <attributes>
+      <divisions>4</divisions>
+      <key><fifths>0</fifths></key>
+      <time><beats>4</beats><beat-type>4</beat-type></time>
+      <staves>2</staves>
+      <clef number="1"><sign>G</sign><line>2</line></clef>
+      <clef number="2"><sign>F</sign><line>4</line></clef>
+    </attributes>
+    <note><grace/><pitch><step>D</step><octave>5</octave></pitch><voice>1</voice><type>16th</type><staff>1</staff></note>
+    <note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice><type>whole</type><staff>1</staff></note>
+    <backup><duration>16</duration></backup>
+    <note><pitch><step>C</step><octave>3</octave></pitch><duration>16</duration><voice>2</voice><type>whole</type><staff>2</staff></note>
+  </measure>
+</part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+    let svg = render_score_to_svg(&score, Some(700.0), None, true, 0);
+
+    // Grace note has 2 underlines (16th, stroke-width="0.8") + elbow slur path (stroke-width="0.9") (§7.5.2.1).
+    let grace_underlines = svg
+        .lines()
+        .filter(|l| l.contains("<line ") && l.contains(r#"stroke-width="0.8""#))
+        .count();
+    assert_eq!(grace_underlines, 2, "grace note must have 2 underlines (16th note, §7.5.2.1)");
+    assert!(
+        svg.contains(r#"stroke-width="0.9""#) && svg.contains(" Q"),
+        "grace note must include an elbow-curved slur path toward the principal note (§7.5.2.1)"
+    );
+
+    // Grand staff in jianpu draws a curly brace (`花连谱号`, §5.3.3) and individual per-staff barlines
+    // at digit-matched height (26px, NOT spanning across both staves, §5.2.4b–c).
+    assert!(svg.contains(" C") && svg.contains(" Z"), "grand staff jianpu must render curly brace");
+    let mut barline_heights = Vec::new();
+    for line in svg.lines() {
+        if line.contains("<line ") && line.contains(r##"stroke="#1a1a1a""##) && line.contains(r#"stroke-width="1.0""#) {
+            let parse_attr = |name: &str| -> Option<f64> {
+                let pat = format!(r#"{name}=""#);
+                let p = line.find(&pat)? + pat.len();
+                let rest = &line[p..];
+                rest[..rest.find('"')?].parse().ok()
+            };
+            if let (Some(x1), Some(x2), Some(y1), Some(y2)) = (parse_attr("x1"), parse_attr("x2"), parse_attr("y1"), parse_attr("y2")) {
+                if (x1 - x2).abs() < 0.1 {
+                    barline_heights.push((x1, (y2 - y1).abs()));
+                }
+            }
+        }
+    }
+    // Rightmost barlines should be 2 separate ~26px lines (one per staff), not one ~118px line.
+    let max_x = barline_heights.iter().map(|b| b.0).fold(0.0_f64, f64::max);
+    let right_bars: Vec<f64> = barline_heights.iter().filter(|b| (b.0 - max_x).abs() < 1.0).map(|b| b.1).collect();
+    assert_eq!(right_bars.len(), 2, "grand staff jianpu must draw 2 separate per-staff right barlines (§5.2.4c)");
+    for h in right_bars {
+        assert!((h - 26.0).abs() < 1.0, "each jianpu barline height should match digit height (~26px), got {h}");
+    }
+}
+

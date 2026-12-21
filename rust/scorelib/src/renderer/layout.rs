@@ -5,6 +5,7 @@ use crate::model::*;
 use super::constants::*;
 use super::lyrics::*;
 use super::beat_map::*;
+use super::jianpu;
 use super::staff::is_jump_text;
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -569,7 +570,8 @@ pub(super) fn compute_layout_with_staff_filter(
             // Jianpu: base inset + space for key label and/or time sig when drawn (match actual drawn width so notes aren’t pushed right).
             if use_jianpu {
                 left_inset = left_inset.max(36.0);
-                let key_drawn = mi == 0 || ml_has_key_change;
+                // `1 = X` is omitted on transposed scores (see `jianpu::show_key_label`).
+                let key_drawn = (mi == 0 || ml_has_key_change) && jianpu::show_key_label(score);
                 let time_drawn = ml_has_time_change || (j == 0 && show_time_sig);
                 let has_left_repeat = mi < ref_part.measures.len()
                     && ref_part.measures[mi].barlines.iter().any(|b| b.location == "left" && b.repeat.is_some());

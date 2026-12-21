@@ -11,9 +11,8 @@ use super::notes::compute_note_x_positions_with_collision_offsets;
 
 const TIE_COLOR: &str = "#1a1a1a";
 const TIE_NOTEHEAD_Y_OFFSET: f64 = 3.0;
-/// Extra upward offset for jianpu ties so endpoints sit above the 22px digit (and octave dot)
-/// rather than starting inside the middle of the numeral.
-const JIANPU_TIE_Y_OFFSET: f64 = 15.5;
+/// Extra upward offset for jianpu ties above `note_top_y` (already above digit & high octave dots).
+const JIANPU_TIE_TOP_PAD: f64 = 0.5;
 const TIE_ENDPOINT_THICKNESS: f64 = 0.5;
 const TIE_MID_THICKNESS: f64 = 1.5;
 const TIE_HEIGHT_FACTOR: f64 = 0.18;
@@ -140,18 +139,18 @@ fn render_tie(
     svg.path(&path, TIE_COLOR, "none", 0.0);
 }
 
-/// Collect and render ties for jianpu: uses precomputed note x and y positions
-/// (y from jianpu chord stacking). Ties are drawn above the notes.
+/// Collect and render ties for jianpu: uses precomputed note x and top-y positions
+/// (top-y already sits above the digit and any high octave dots per GB/T 46845—2025 §6.3.9.2).
 pub(super) fn collect_and_render_ties_for_measure_jianpu(
     svg: &mut SvgBuilder,
     measure: &Measure,
     staff_y: f64,
     staff_filter: Option<i32>,
     note_positions: &[f64],
-    note_y_positions: &[f64],
+    note_top_ys: &[f64],
     open_ties: &mut std::collections::HashMap<String, TieStart>,
 ) {
-    if measure.notes.is_empty() || note_positions.len() != measure.notes.len() || note_y_positions.len() != measure.notes.len() {
+    if measure.notes.is_empty() || note_positions.len() != measure.notes.len() || note_top_ys.len() != measure.notes.len() {
         return;
     }
 
@@ -168,7 +167,7 @@ pub(super) fn collect_and_render_ties_for_measure_jianpu(
         };
 
         let nx = note_positions[i];
-        let note_y = note_y_positions[i] - JIANPU_TIE_Y_OFFSET;
+        let note_y = note_top_ys[i] - JIANPU_TIE_TOP_PAD;
         let key = pitch_key(pitch);
 
         if note.tie_stop {

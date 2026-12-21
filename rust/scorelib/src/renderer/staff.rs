@@ -672,3 +672,97 @@ pub(super) fn render_barlines(
         }
     }
 }
+
+/// Render special barlines (double, final, repeat, volta brackets) for a single-line Jianpu staff
+/// per GB/T 46845—2025 §5.2.4(b)–(c), §5.5.3, §5.8.2.2, and §5.8.2.3.2:
+/// - Barline vertical height matches the digit font size (centered on `staff_y + STAFF_HEIGHT / 2.0`).
+/// - Drawn per single-line staff individually (never connecting across staves).
+/// - Opening forward repeat at piece start (`measure_idx == 0`) is omitted (§5.8.2.2b).
+/// - Left forward repeat sits to the right of a time signature when both appear (`left_repeat_x`, §5.8.2.2a).
+/// - Volta ending numbers are rendered in italic (`1.`, `2.`, §5.8.2.3.2).
+pub(super) fn render_barlines_jianpu(
+    svg: &mut SvgBuilder,
+    measure: &Measure,
+    measure_idx: usize,
+    mx: f64,
+    mw: f64,
+    staff_y: f64,
+    left_repeat_x: f64,
+) {
+    let center_y = staff_y + STAFF_HEIGHT / 2.0;
+    let top_y = center_y - 13.0;
+    let bot_y = center_y + 13.0;
+
+    for barline in &measure.barlines {
+        let is_left = barline.location == "left";
+        let is_forward_repeat = barline.repeat.as_ref().map_or(false, |r| r.direction == "forward");
+        let is_backward_repeat = barline.repeat.as_ref().map_or(false, |r| r.direction == "backward");
+
+        // §5.8.2.2(b): omit opening forward repeat at the very start of the piece.
+        if measure_idx == 0 && is_left && is_forward_repeat {
+            continue;
+        }
+
+        let bx = if is_left {
+            if is_forward_repeat { left_repeat_x } else { mx }
+        } else {
+            mx + mw
+        };
+
+        match barline.bar_style.as_deref() {
+            Some("heavy-light") => {
+                svg.line(bx, top_y, bx, bot_y, BARLINE_COLOR, 3.0);
+                svg.line(bx + 5.0, top_y, bx + 5.0, bot_y, BARLINE_COLOR, BARLINE_WIDTH);
+                if is_forward_repeat {
+                    svg.circle(bx + 9.5, center_y - 4.0, 1.8, BARLINE_COLOR);
+                    svg.circle(bx + 9.5, center_y + 4.0, 1.8, BARLINE_COLOR);
+                }
+            }
+            Some("light-heavy") => {
+                if is_backward_repeat {
+                    svg.circle(bx - 9.5, center_y - 4.0, 1.8, BARLINE_COLOR);
+                    svg.circle(bx - 9.5, center_y + 4.0, 1.8, BARLINE_COLOR);
+                }
+                svg.line(bx - 5.0, top_y, bx - 5.0, bot_y, BARLINE_COLOR, BARLINE_WIDTH);
+                svg.line(bx, top_y, bx, bot_y, BARLINE_COLOR, 3.0);
+            }
+            Some("light-light") => {
+                svg.line(bx - 2.0, top_y, bx - 2.0, bot_y, BARLINE_COLOR, BARLINE_WIDTH);
+                svg.line(bx + 2.0, top_y, bx + 2.0, bot_y, BARLINE_COLOR, BARLINE_WIDTH);
+            }
+            _ => {
+                if is_forward_repeat {
+                    svg.line(bx, top_y, bx, bot_y, BARLINE_COLOR, 3.0);
+                    svg.line(bx + 5.0, top_y, bx + 5.0, bot_y, BARLINE_COLOR, BARLINE_WIDTH);
+                    svg.circle(bx + 9.5, center_y - 4.0, 1.8, BARLINE_COLOR);
+                    svg.circle(bx + 9.5, center_y + 4.0, 1.8, BARLINE_COLOR);
+                } else if is_backward_repeat {
+                    svg.circle(bx - 9.5, center_y - 4.0, 1.8, BARLINE_COLOR);
+                    svg.circle(bx - 9.5, center_y + 4.0, 1.8, BARLINE_COLOR);
+                    svg.line(bx - 5.0, top_y, bx - 5.0, bot_y, BARLINE_COLOR, BARLINE_WIDTH);
+                    svg.line(bx, top_y, bx, bot_y, BARLINE_COLOR, 3.0);
+                }
+            }
+        }
+
+        if let Some(ref ending) = barline.ending {
+            if ending.ending_type == "start" {
+                let text = ending.text.as_deref().unwrap_or(&ending.number);
+                svg.styled_text(
+                    mx + 5.0,
+                    staff_y - 10.0,
+                    &format!("{}.", text),
+                    10.5,
+                    "normal",
+                    BARLINE_COLOR,
+                    "start",
+                    None,
+                    Some("italic"),
+                    None,
+                );
+                svg.line(mx, staff_y - 5.0, mx, staff_y - 15.0, BARLINE_COLOR, BARLINE_WIDTH);
+                svg.line(mx, staff_y - 15.0, mx + mw, staff_y - 15.0, BARLINE_COLOR, BARLINE_WIDTH);
+            }
+        }
+    }
+}

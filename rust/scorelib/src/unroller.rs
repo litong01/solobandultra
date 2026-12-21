@@ -554,6 +554,7 @@ mod tests {
             software: None,
             defaults: None,
             parts: vec![part],
+            transposed_by: 0,
         };
         let unrolled = unroll(&score, 0);
         let raw = score.parts[0].measures.len();
@@ -582,6 +583,7 @@ mod tests {
             software: None,
             defaults: None,
             parts: vec![part],
+            transposed_by: 0,
         };
         let unrolled = unroll(&score, 0);
         assert_eq!(
@@ -608,6 +610,7 @@ mod tests {
             software: None,
             defaults: None,
             parts: vec![part],
+            transposed_by: 0,
         };
         let unrolled = unroll(&score, 0);
         assert_eq!(
@@ -634,6 +637,7 @@ mod tests {
             software: None,
             defaults: None,
             parts: vec![part],
+            transposed_by: 0,
         };
         let unrolled = unroll(&score, 0);
         assert_eq!(

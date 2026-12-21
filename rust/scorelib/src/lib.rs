@@ -55,6 +55,7 @@ pub fn transpose_score(score: &mut Score, semitones: i32) {
     if semitones == 0 {
         return;
     }
+    score.transposed_by += semitones;
 
     for part in &mut score.parts {
         let mut current_fifths: i32 = 0; // running key context (C major default)

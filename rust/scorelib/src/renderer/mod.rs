@@ -388,12 +388,32 @@ pub fn render_score_to_svg(
                 let bottom_y = system_y + last_part.y_offset + last_part.staves_height;
 
                 if use_jianpu {
-                    // Choral-style left system bracket `[`: a heavy vertical stroke with
-                    // longer, angled hooks at the top and bottom, so the lines read as one timeline.
-                    let bx = sys_prefix_x - 6.0;
-                    svg.line(bx, top_y, bx, bottom_y, BARLINE_COLOR, 3.5);
-                    svg.line(bx, top_y, bx + 10.0, top_y - 5.0, BARLINE_COLOR, 2.8);
-                    svg.line(bx, bottom_y, bx + 10.0, bottom_y + 5.0, BARLINE_COLOR, 2.8);
+                    // GB/T 46845—2025 §5.3: thin connecting line (`连谱线`) at left edge of grouped staves,
+                    // curly brace (`花连谱号`) for grand-staff parts (§5.3.3), and winged bracket (`直连谱号`)
+                    // for multi-part systems (§5.3.4).
+                    let j_top = system_y + first_part.y_offset + STAFF_HEIGHT / 2.0 - 13.0;
+                    let last_staff_idx = last_part.staff_nums.len().saturating_sub(1);
+                    let j_bot = system_y
+                        + last_part.y_offset
+                        + last_part.staff_y_offset(last_staff_idx)
+                        + STAFF_HEIGHT / 2.0
+                        + 13.0;
+                    svg.line(sys_prefix_x, j_top, sys_prefix_x, j_bot, BARLINE_COLOR, BARLINE_WIDTH);
+                    for part_info in &system.parts {
+                        if part_info.num_staves > 1 {
+                            let p_top = system_y + part_info.y_offset + STAFF_HEIGHT / 2.0 - 13.0;
+                            let p_last = part_info.staff_nums.len().saturating_sub(1);
+                            let p_bot = system_y
+                                + part_info.y_offset
+                                + part_info.staff_y_offset(p_last)
+                                + STAFF_HEIGHT / 2.0
+                                + 13.0;
+                            render_brace(&mut svg, sys_prefix_x - 2.0, p_top, p_bot);
+                        }
+                    }
+                    if system.parts.len() > 1 {
+                        render_bracket(&mut svg, sys_prefix_x, j_top, j_bot);
+                    }
                 } else {
                     svg.line(
                         sys_prefix_x, top_y, sys_prefix_x, bottom_y,
@@ -595,8 +615,9 @@ pub fn render_score_to_svg(
                             + part_info.y_offset
                             + part_info.staff_y_offset(display_idx);
                         let y_offset = start.y - start.staff_y;
+                        let cont_start_x = if use_jianpu { sys_prefix_x + 4.0 } else { PAGE_MARGIN_LEFT + CLEF_SPACE };
                         staff_slurs.insert(key.2, SlurStart {
-                            x: PAGE_MARGIN_LEFT + CLEF_SPACE,
+                            x: cont_start_x,
                             y: staff_y + y_offset,
                             stem_up: start.stem_up,
                             placement: start.placement.clone(),
@@ -627,8 +648,9 @@ pub fn render_score_to_svg(
                             + part_info.y_offset
                             + part_info.staff_y_offset(display_idx);
                         let y_offset = start.y - start.staff_y;
+                        let cont_start_x = if use_jianpu { sys_prefix_x + 4.0 } else { PAGE_MARGIN_LEFT + CLEF_SPACE };
                         staff_ties.insert(key.2, TieStart {
-                            x: PAGE_MARGIN_LEFT + CLEF_SPACE,
+                            x: cont_start_x,
                             y: staff_y + y_offset,
                             stem_up: start.stem_up,
                             staff_y,
@@ -800,9 +822,19 @@ pub fn render_score_to_svg(
                     // Dynamics (on top staff of any part that has them)
                     if display_idx == 0 {
                         let dyn_x = ml.beat_x_map.first().map_or(mx + 14.0, |b| b.1);
+                        let part_has_lyrics = part.measures.iter().any(|m| {
+                            m.notes.iter().any(|n| !n.lyrics.is_empty())
+                        });
                         for dir in &measure.directions {
                             if let Some(ref dyn_str) = dir.dynamics {
-                                render_dynamics(&mut svg, dyn_x, staff_y, dyn_str, dir.placement.as_deref());
+                                // GB/T 46845—2025 §7.3.8(a): in Jianpu, vocal dynamics sit above the staff
+                                // and instrumental dynamics sit below when placement is not explicitly set.
+                                let eff_placement = if use_jianpu && dir.placement.is_none() {
+                                    Some(if part_has_lyrics { "above" } else { "below" })
+                                } else {
+                                    dir.placement.as_deref()
+                                };
+                                render_dynamics(&mut svg, dyn_x, staff_y, dyn_str, eff_placement);
                             }
                         }
                     }
@@ -833,18 +865,25 @@ pub fn render_score_to_svg(
                         let key_fifths_for_degree = jianpu::concert_key_fifths_for_degree(key_fifths, transpose_semitones);
                         let key_mode = ps.key.as_ref().and_then(|k| k.mode.as_deref());
                         let has_left_repeat = measure.barlines.iter().any(|b| b.location == "left" && b.repeat.is_some());
-                        let bar_offset = 2.0 + if has_left_repeat { JIANPU_REPEAT_EXTRA_OFFSET } else { 0.0 };
+                        let bar_offset = 2.0 + if has_left_repeat && ml.measure_idx > 0 { JIANPU_REPEAT_EXTRA_OFFSET } else { 0.0 };
                         let mut inline_x = mx + bar_offset;
                         let jianpu_center_y = staff_y + STAFF_HEIGHT / 2.0;
-                        let draw_key = ml.measure_idx == 0 || ml.has_key_change;
+                        // GB/T 46845—2025 §6.2.9.2: `1 = X` marks the key at measure start and key changes.
+                        // Omitted on transposed scores (`jianpu::show_key_label`); the layout reserves no space for it.
+                        let draw_key = (ml.measure_idx == 0 || ml.has_key_change) && jianpu::show_key_label(score_for_render);
                         let draw_time = (ml.measure_idx == 0 && system.show_time) || ml.has_time_change;
                         if draw_key {
-                            jianpu::render_key_label(&mut svg, inline_x, jianpu_center_y - 20.0, key_fifths, key_mode);
+                            // Place `1 = X` above the staff line so it clears the digits and aligns
+                            // cleanly at measure start / first note.
+                            jianpu::render_key_label(&mut svg, inline_x, jianpu_center_y - 23.0, key_fifths, key_mode);
                             inline_x += if draw_time { JIANPU_KEY_TO_TIME_GAP } else { JIANPU_KEY_LABEL_SPACE };
                         }
+                        let mut left_repeat_x = mx;
                         if draw_time {
                             if let Some(ref time) = ps.time {
                                 render_time_signature(&mut svg, inline_x, staff_y, time);
+                                // §5.8.2.2(a): forward repeat at a staff start with time signature sits right of time sig.
+                                left_repeat_x = inline_x + TIME_SIG_SPACE - 4.0;
                             }
                         }
                         jianpu::render_jianpu_measure(
@@ -855,6 +894,7 @@ pub fn render_score_to_svg(
                             key_fifths,
                             key_fifths_for_degree,
                             key_mode,
+                            ps.time.as_ref(),
                             ps.divisions,
                             &note_xs,
                             &ml.beat_x_map,
@@ -871,13 +911,20 @@ pub fn render_score_to_svg(
                             .entry((pidx, staff_num))
                             .or_insert_with(std::collections::HashMap::new);
                         if let Some(ys) = jianpu_note_ys.as_deref() {
+                            let top_ys = jianpu::jianpu_note_top_ys(
+                                measure,
+                                staff_num as i32,
+                                ys,
+                                key_fifths_for_degree,
+                                key_mode,
+                            );
                             slurs::collect_and_render_slurs_for_measure_jianpu(
                                 &mut svg,
                                 measure,
                                 staff_y,
                                 Some(staff_num as i32),
                                 &note_xs,
-                                ys,
+                                &top_ys,
                                 staff_slurs,
                             );
                             ties::collect_and_render_ties_for_measure_jianpu(
@@ -886,10 +933,11 @@ pub fn render_score_to_svg(
                                 staff_y,
                                 Some(staff_num as i32),
                                 &note_xs,
-                                ys,
+                                &top_ys,
                                 staff_ties,
                             );
                         }
+                        render_barlines_jianpu(&mut svg, measure, ml.measure_idx, mx, mw, staff_y, left_repeat_x);
                     } else {
                         // Notes and rests for this staff — always filter so only notes on this staff are drawn.
                         let effective_transpose = ps.transpose_octave + ps.octave_shift;
@@ -938,7 +986,9 @@ pub fn render_score_to_svg(
                     }
 
                     // Barlines (per-staff): repeat signs and bar lines on each staff
-                    render_barlines(&mut svg, measure, mx, mw, staff_y);
+                    if !use_jianpu {
+                        render_barlines(&mut svg, measure, mx, mw, staff_y);
+                    }
 
                     // Both staff and jianpu modes place each voice's syllables in its own staff's
                     // lyric block (between staves for upper staves, below the bottom staff for the last staff),
@@ -976,14 +1026,26 @@ pub fn render_score_to_svg(
             });
 
             if !has_special_right_barline {
-                // Draw right barlines per part (connecting staves within a grand staff like Piano RH+LH,
-                // while leaving clean white space between unrelated parts and behind lyrics, matching MuseScore).
-                // On the final measure of a system, draw the barline per part as well (the leftmost system
-                // barline already unifies the whole system).
-                for part_info in &system.parts {
-                    let top_y = system_y + part_info.y_offset;
-                    let bottom_y = top_y + part_info.staves_height;
-                    svg.line(mx + mw, top_y, mx + mw, bottom_y, BARLINE_COLOR, BARLINE_WIDTH);
+                if use_jianpu {
+                    // GB/T 46845—2025 §5.2.4(b)–(c): draw barlines per single-line staff individually
+                    // at digit-matched height (do not span across staves of a grand staff).
+                    for part_info in &system.parts {
+                        for (display_idx, _) in part_info.staff_nums.iter().enumerate() {
+                            let sy = system_y + part_info.y_offset + part_info.staff_y_offset(display_idx);
+                            let cy = sy + STAFF_HEIGHT / 2.0;
+                            svg.line(mx + mw, cy - 13.0, mx + mw, cy + 13.0, BARLINE_COLOR, BARLINE_WIDTH);
+                        }
+                    }
+                } else {
+                    // Draw right barlines per part (connecting staves within a grand staff like Piano RH+LH,
+                    // while leaving clean white space between unrelated parts and behind lyrics, matching MuseScore).
+                    // On the final measure of a system, draw the barline per part as well (the leftmost system
+                    // barline already unifies the whole system).
+                    for part_info in &system.parts {
+                        let top_y = system_y + part_info.y_offset;
+                        let bottom_y = top_y + part_info.staves_height;
+                        svg.line(mx + mw, top_y, mx + mw, bottom_y, BARLINE_COLOR, BARLINE_WIDTH);
+                    }
                 }
             }
         }
@@ -1148,16 +1210,58 @@ mod tests {
         assert_eq!(deg, 1);
         assert_eq!(dots, 0);
         assert!(acc.is_none());
+        // B4 in C major -> 7, no accidental (GB/T 46845 §6.2.2)
+        let (deg7, dots7, acc7) = pitch_to_jianpu(&pitch("B", 4, None), 0, None);
+        assert_eq!(deg7, 7);
+        assert_eq!(dots7, 0);
+        assert!(acc7.is_none(), "major 7th B4 in C major must be 7 with no flat");
     }
 
     #[test]
     fn jianpu_pitch_to_degree_g_major() {
-        // G4 in G major (fifths=1) -> 1
-        let (deg, _, _) = pitch_to_jianpu(&pitch("G", 4, None), 1, None);
+        // G4..F#5 in G major (fifths=1) share middle octave (0 dots) without mid-scale dot jump (§6.2.7)
+        let (deg, dots, _) = pitch_to_jianpu(&pitch("G", 4, None), 1, None);
         assert_eq!(deg, 1);
-        // D5 in G major -> 5
-        let (deg5, _, _) = pitch_to_jianpu(&pitch("D", 5, None), 1, None);
+        assert_eq!(dots, 0);
+        let (deg4, dots4, _) = pitch_to_jianpu(&pitch("C", 5, None), 1, None);
+        assert_eq!(deg4, 4);
+        assert_eq!(dots4, 0);
+        let (deg5, dots5, _) = pitch_to_jianpu(&pitch("D", 5, None), 1, None);
         assert_eq!(deg5, 5);
+        assert_eq!(dots5, 0);
+        let (deg_hi, dots_hi, _) = pitch_to_jianpu(&pitch("G", 5, None), 1, None);
+        assert_eq!(deg_hi, 1);
+        assert_eq!(dots_hi, 1);
+    }
+
+    #[test]
+    fn jianpu_dotted_short_notes_and_dotted_whole() {
+        // Dotted eighth (0.75) -> 1 underline + dot
+        assert_eq!(duration_to_jianpu(0.75, true), (1, true, 0));
+        // Dotted 16th (0.375) -> 2 underlines + dot
+        assert_eq!(duration_to_jianpu(0.375, true), (2, true, 0));
+        // Dotted whole (6.0) -> 0 underlines, no dot, 5 dashes (§6.3.8.6b)
+        assert_eq!(duration_to_jianpu(6.0, true), (0, false, 5));
+    }
+
+    #[test]
+    fn jianpu_beat_group_index_rules() {
+        use crate::model::TimeSignature;
+        let t44 = TimeSignature { beats: 4, beat_type: 4 };
+        assert_eq!(jianpu::beat_group_index(0.0, Some(&t44), 1), 0);
+        assert_eq!(jianpu::beat_group_index(0.5, Some(&t44), 1), 0);
+        assert_eq!(jianpu::beat_group_index(1.0, Some(&t44), 1), 1);
+
+        let t24 = TimeSignature { beats: 2, beat_type: 4 };
+        // 2/4 eighths (level 1) share measure group (§6.3.13.4b); 16ths (level 2) break per beat
+        assert_eq!(jianpu::beat_group_index(0.0, Some(&t24), 1), jianpu::beat_group_index(1.5, Some(&t24), 1));
+        assert_ne!(jianpu::beat_group_index(0.5, Some(&t24), 2), jianpu::beat_group_index(1.0, Some(&t24), 2));
+
+        let t68 = TimeSignature { beats: 6, beat_type: 8 };
+        // 6/8 groups 3 eighths (1.5 quarters) per compound beat (§6.3.13.5)
+        assert_eq!(jianpu::beat_group_index(0.0, Some(&t68), 1), 0);
+        assert_eq!(jianpu::beat_group_index(1.0, Some(&t68), 1), 0);
+        assert_eq!(jianpu::beat_group_index(1.5, Some(&t68), 1), 1);
     }
 
     #[test]

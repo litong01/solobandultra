@@ -102,17 +102,17 @@ This document defines the normative rendering rules for `rust/scorelib/src/rende
 
 ---
 
-## 7. Current Codebase Audit (Gaps vs. GB/T 46845—2025)
+## 7. Implementation Status (vs. GB/T 46845—2025)
 
-| Priority | Area | Clause | Current Behavior in `rust/scorelib/src/renderer/` | Required Fix |
+| Priority | Area | Clause | Status | Notes |
 |---|---|---|---|---|
-| **P0 (Bug)** | Major 7th pitch mapping | §6.2.2 | `jianpu.rs:171` `semitone_to_degree_acc` maps semitone `11` (major 7th) to `(7, Some("_"))` (`♭7`) instead of `(7, None)` (`7`). | Fix `11 => (7, None)`. |
-| **P0 (Bug)** | Movable-do octave dots | §6.2.7 | `jianpu.rs:200` computes `(midi / 12) - 5` anchored at C4 regardless of key, causing mid-scale octave dot jumps in non-C keys, and clamps to `-2..=2`. | Anchor octave calculation to the key's middle `do` (`1`) per §6.2.7; remove `-2..=2` clamp. |
-| **P0** | Long rests (`0 -` vs `0 0`) | §6.3.7.2, §6.3.8.6 | `jianpu.rs:835-845` renders half/dotted-half/whole rests with dashes (`0 -`, `0 - -`, `0 - - -`). | Render half = `0 0`, dotted half = `0 0 0`, whole = `0 0 0 0` (no dashes on rests). |
-| **P0** | Underline beat grouping | §6.3.13, §5.11.2.3(b) | `jianpu.rs:427-452` `draw_jianpu_underlines` connects all consecutive short notes across the entire measure. | Break underline spans at beat boundaries based on time signature (simple/compound/mixed). |
-| **P1** | Tie / Slur / Tuplet clearance | §6.3.9.2, §7.10.2.2(a), §7.10.6, §6.3.12.6 | `ties.rs` & `slurs.rs` use fixed `15.5px` offset (collides with high octave dots; ties and slurs overlap each other); tuplet bracket uses fixed `26px` offset, non-italic numeral, unbroken line. | Offset above actual high octave dots; stack slur above tie; italic tuplet numeral in bracket opening; draw incoming line-break tie/slur arcs. |
-| **P1** | Grace notes (`倚音`) | §7.5.2.1 | `jianpu.rs:795-805` draws grace note centered above main note with 1 underline and no elbow slur. | Place upper-left of main note with **2 underlines** (16th) and elbow slur curving to main note. |
-| **P1** | Accidentals (`♯ ♭ 𝄪 𝄫 ♮`) | §6.2.5.2–§6.2.5.5 | No natural (`♮`) glyph; double-sharp drawn as two sharps; no measure-level accidental state tracking. | Add `♮` and `𝄪` glyphs; track per-measure/per-octave accidental state per §6.2.5.4. |
-| **P2** | Barlines per single staff | §5.2.4(b)–(c), §5.5.3, §5.8.2.2(f) | `mod.rs:978-988` draws barlines spanning `part_info.staves_height` at full `STAFF_HEIGHT` (40px). | Draw barlines per single-line staff at digit-matched height; add `连谱线` + curly brace for grand staves (§5.3.2–§5.3.3). |
-| **P2** | Key & time signature placement | §6.2.9.2, §6.3.11.4–5 | `mod.rs:841-848` draws `1 = X` inline inside measure 0; doesn't align `"1"` above first note or distinguish vocal vs instrumental time-sig placement. | Align `1 = X` above first note; follow vocal vs instrumental time-sig placement rules. |
-| **P2** | Staccato & dynamics placement | §7.9.2.2, §7.3.8 | Ensure staccato renders as downward solid triangle `▼` (never a dot) in jianpu; vocal dynamics above staff, instrumental below. | Use `▼` for jianpu staccato; apply vocal/instrumental dynamics placement. |
+| **P0** | Major 7th pitch mapping | §6.2.2 | **Done** | Fixed `semitone_to_degree_acc`: `11 => (7, None)` in `jianpu.rs`. |
+| **P0** | Key-relative octave dots | §6.2.7 | **Done** | Anchored to `middle_do_midi_for_key(key_fifths_for_degree)` in `jianpu.rs` (preserves transpose behavior; clamped `-4..=4`). |
+| **P0** | Long rests (`0 0`, `0 0 0`, `0 0 0 0`) | §6.3.7.2, §6.3.8.6 | **Done** | Rests repeat `0` at beat columns with digit-width grid clearance (`beat_map.rs`), never dashes. Fixed dotted short-note underlines (`0.75`, `0.375`) and dotted whole (`5` dashes). |
+| **P0** | Underline beat grouping | §6.3.13, §5.11.2.3(b) | **Done** | `beat_group_index` breaks underline beams at beat boundaries for simple (`2/4`, `3/4`, `4/4`), compound (`6/8`, `9/8`, `12/8`), and mixed (`5/8`, `7/8`) meters. |
+| **P1** | Tie / Slur / Tuplet clearance & double slurs | §6.3.9.2, §7.10.2.2(a), §7.10.6, §6.3.12.6 | **Done** | `jianpu_note_top_ys` accounts for high octave dots; slurs arch above ties (double slur); cross-system incoming continuations start at `sys_prefix_x + 4.0`; tuplets use split bracket with italic numeral above high octave dots. |
+| **P1** | Grace notes (`倚音`) | §7.5.2.1 | **Done** | Upper-left small 16th notes (2 underlines) with elbow-curved slur to principal note and left column rod clearance in `beat_map.rs`. |
+| **P1** | Accidentals (`♯ ♭ 𝄪 𝄫 ♮`) | §6.2.5.2–§6.2.5.5 | **Done** | Added natural (`♮`) and true double-sharp (`𝄪`) glyphs; measure-scoped per-`(voice, degree, octave)` accidental tracking with barline-tie carry-over. |
+| **P2** | Barlines & connectors | §5.2.4(b)–(c), §5.3, §5.5.3, §5.8.2.2 | **Done** | Per-single-line-staff digit-height barlines (`render_barlines_jianpu`), omit piece-start forward repeat, italic volta numbers, `连谱线` + curly brace (`花连谱号`) for grand staves, winged bracket (`直连谱号`) for multi-part systems. |
+| **P2** | Key/time placement & dynamics | §6.2.9.2, §7.3.8 | **Done** | Key label `1 = X` raised cleanly above digits; vocal dynamics default above staff and instrumental dynamics default below when unspecified. App exception: `1 = X` is omitted on transposed scores (digits are relative to the concert key, so a fixed tonic label would contradict the accidentals and octave dots). |
+| **Future** | Staccato (`▼`) & articulations | §7.9.2.2 | **Pending parser** | `model.rs` does not yet parse `<articulations>`; when added, jianpu staccato must use downward solid triangle `▼` (never a dot). |

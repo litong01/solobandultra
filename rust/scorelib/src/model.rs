@@ -43,6 +43,11 @@ pub struct Score {
     pub defaults: Option<Defaults>,
     /// Musical parts (instruments)
     pub parts: Vec<Part>,
+    /// Total semitones this score has been transposed by via `transpose_score`.
+    /// Runtime-only (not serialized). Jianpu rendering uses it to decide whether
+    /// the `1 = X` key label is shown: it is omitted once the score is transposed.
+    #[serde(skip)]
+    pub transposed_by: i32,
 }
 
 /// Page layout and font defaults.
@@ -396,6 +401,7 @@ impl Score {
             software: None,
             defaults: None,
             parts: Vec::new(),
+            transposed_by: 0,
         }
     }
 
