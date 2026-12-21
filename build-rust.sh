@@ -47,6 +47,11 @@ check_docker() {
 # ─── Build the Docker image (cached) ───────────────────────────────
 
 ensure_image() {
+    if [ "${REBUILD_IMAGE:-0}" != "1" ] && docker image inspect "$DOCKER_IMAGE" &>/dev/null; then
+        echo "═══ Using cached Docker build image ($DOCKER_IMAGE) ═══"
+        echo ""
+        return
+    fi
     echo "═══ Ensuring Docker build image ($DOCKER_IMAGE)... ═══"
     # Don't swallow build failures — pipe through grep for cleaner output
     # but let a non-zero exit code from docker build propagate (pipefail is on).

@@ -59,7 +59,8 @@ pub(super) const PER_BEAT_MIN_WIDTH: f64 = 55.0;
 /// Minimum width per beat for staff notation (allows 4 measures/system on desktop/tablet).
 pub(super) const STAFF_PER_BEAT_MIN_WIDTH: f64 = 34.0;
 pub(super) const CHORD_SYMBOL_OFFSET_Y: f64 = -18.0; // above staff
-/// Pixels per note slot for jianpu measure width estimate (row-level allocation).
+/// Pixels per note slot for jianpu measure width estimate (legacy; kept for compatibility).
+#[allow(dead_code)]
 pub(super) const JIANPU_ESTIMATE_PER_SLOT: f64 = 24.0;
 
 // ── Colors ──────────────────────────────────────────────────────────

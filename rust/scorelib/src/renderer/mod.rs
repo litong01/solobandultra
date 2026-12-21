@@ -857,6 +857,7 @@ pub fn render_score_to_svg(
                             key_mode,
                             ps.divisions,
                             &note_xs,
+                            &ml.beat_x_map,
                             mx,
                             ml.width,
                             ml.left_inset,

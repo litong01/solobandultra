@@ -3,7 +3,6 @@
 
 use crate::model::*;
 use super::constants::*;
-use super::jianpu;
 use super::lyrics::*;
 use super::beat_map::*;
 use super::staff::is_jump_text;
@@ -310,44 +309,66 @@ pub(super) fn compute_layout_with_staff_filter(
         })
         .collect();
 
-    // Jianpu: content-based estimated width per measure (notes + lyrics + insets) for row packing.
+    // Jianpu: content-based estimated width per measure (unified spring-and-rod grid + insets) for row packing.
     let ref_pidx = parts_with_staves[0].0;
     let ref_part = &score.parts[ref_pidx];
     let measure_estimated_widths: Vec<f64> = if use_jianpu {
         let num_measures = ref_part.measures.len();
+        let mut est_divs = vec![1; score.parts.len()];
         (0..num_measures)
             .map(|mi| {
-                let mut divs = vec![1; score.parts.len()];
+                let mut all_notes: Vec<&[Note]> = Vec::new();
                 let mut all_beat_times: Vec<Vec<f64>> = Vec::new();
-                for (pidx, _) in parts_with_staves {
+                let mut part_divs: Vec<i32> = Vec::new();
+                let mut staff_filters: Vec<&[usize]> = Vec::new();
+                for (pidx, staff_nums) in parts_with_staves {
                     let part = &score.parts[*pidx];
                     if mi < part.measures.len() {
                         if let Some(ref attrs) = part.measures[mi].attributes {
                             if let Some(d) = attrs.divisions {
-                                divs[*pidx] = d;
+                                est_divs[*pidx] = d;
                             }
                         }
                         let beat_times = compute_note_beat_times(
                             &part.measures[mi].notes,
-                            divs[*pidx],
+                            est_divs[*pidx],
                         );
+                        all_notes.push(part.measures[mi].notes.as_slice());
                         all_beat_times.push(beat_times);
+                        part_divs.push(est_divs[*pidx]);
+                        staff_filters.push(staff_nums.as_slice());
                     }
                 }
-                let n_slots = count_unique_beat_slots(&all_beat_times);
-                let div = divs[ref_pidx].max(1) as f64;
-                let max_suffix_w: f64 = if mi < ref_part.measures.len() {
-                    ref_part.measures[mi]
-                        .notes
-                        .iter()
-                        .map(|n| {
-                            let q = n.duration as f64 / div;
-                            jianpu::jianpu_duration_suffix_width(q, n.dot)
-                        })
-                        .fold(0.0_f64, f64::max)
+                let lyric_evts = collect_lyric_events(&score.parts, parts_with_staves, mi, &est_divs);
+                let nominal_q = running_times[mi]
+                    .as_ref()
+                    .map(|ts| {
+                        let safe_bt = if ts.beat_type > 0 { ts.beat_type } else { 4 };
+                        ts.beats as f64 * 4.0 / safe_bt as f64
+                    })
+                    .unwrap_or(4.0);
+                let total_q = if mi < ref_part.measures.len() && ref_part.measures[mi].implicit {
+                    let div = est_divs[ref_pidx].max(1);
+                    let mut total_divs = 0i32;
+                    for note in &ref_part.measures[mi].notes {
+                        if !note.chord && !note.grace {
+                            total_divs += note.duration;
+                        }
+                    }
+                    let actual = total_divs as f64 / div as f64;
+                    if actual > 0.0 && actual < nominal_q { actual } else { nominal_q }
                 } else {
-                    0.0
+                    nominal_q
                 };
+                let grid = build_jianpu_measure_grid(
+                    &all_notes,
+                    &all_beat_times,
+                    &part_divs,
+                    &staff_filters,
+                    running_keys[mi].as_ref(),
+                    &lyric_evts,
+                    total_q,
+                );
                 let mut left_base = if mi == 0 { 40.0 } else { 36.0 };
                 let mut right_base: f64 = 14.0;
                 if mi < ref_part.measures.len() {
@@ -363,7 +384,7 @@ pub(super) fn compute_layout_with_staff_filter(
                         }
                     }
                 }
-                let content_w = left_base + right_base + (n_slots as f64 * JIANPU_ESTIMATE_PER_SLOT) + max_suffix_w;
+                let content_w = left_base + right_base + grid.natural_content_width();
                 let with_lyrics = lyrics_min_measure_width(&score.parts, parts_with_staves, mi, &lyrics_divs, content_w);
                 content_w.max(with_lyrics).max(measure_min_widths_jianpu[mi])
             })
@@ -607,11 +628,7 @@ pub(super) fn compute_layout_with_staff_filter(
             } else {
                 nominal_quarters
             };
-            let min_trailing = if use_jianpu { Some(4.0) } else { None };
-            let max_trailing_frac = if use_jianpu { Some(0.28) } else { None };
-            let min_note_spacing_jianpu = if use_jianpu { Some(18.0) } else { None };
-            let jianpu_slot_counts = if use_jianpu && !all_beat_times.is_empty() {
-                let unique_beats = unique_beat_times_sorted(&all_beat_times);
+            let beat_x_map = if use_jianpu {
                 let part_notes: Vec<&[Note]> = parts_with_staves
                     .iter()
                     .filter(|(pidx, _)| mi < score.parts[*pidx].measures.len())
@@ -622,29 +639,37 @@ pub(super) fn compute_layout_with_staff_filter(
                     .filter(|(pidx, _)| mi < score.parts[*pidx].measures.len())
                     .map(|(pidx, _)| divisions_per_part[*pidx])
                     .collect();
-                Some(slot_counts_for_unique_beats(
-                    &unique_beats,
-                    &all_beat_times,
+                let part_staves: Vec<&[usize]> = parts_with_staves
+                    .iter()
+                    .filter(|(pidx, _)| mi < score.parts[*pidx].measures.len())
+                    .map(|(_, staff_nums)| staff_nums.as_slice())
+                    .collect();
+                let grid = build_jianpu_measure_grid(
                     &part_notes,
+                    &all_beat_times,
                     &part_divs,
-                ))
+                    &part_staves,
+                    running_keys[mi].as_ref(),
+                    &lyric_evts,
+                    total_quarters,
+                );
+                compute_jianpu_beat_x_map(&grid, x, w, left_inset, right_inset)
             } else {
-                None
+                compute_beat_x_map(
+                    &all_beat_times,
+                    x,
+                    w,
+                    left_inset,
+                    right_inset,
+                    &lyric_evts,
+                    total_quarters,
+                    None,
+                    None,
+                    None,
+                    false,
+                    None,
+                )
             };
-            let beat_x_map = compute_beat_x_map(
-                &all_beat_times,
-                x,
-                w,
-                left_inset,
-                right_inset,
-                &lyric_evts,
-                total_quarters,
-                min_trailing,
-                max_trailing_frac,
-                min_note_spacing_jianpu,
-                use_jianpu, // evenly spread notes within the measure so rows fill the screen and look professional
-                jianpu_slot_counts.as_deref(),
-            );
 
             measures.push(MeasureLayout {
                 measure_idx: mi,

@@ -24,6 +24,7 @@ const TOP_VOICE: i32 = 1;
 /// MusicXML commonly assigns voices 1–4 to staff 1, 5–8 to staff 2, etc.
 /// Prefer `(staff - 1) * 4 + 1` when present on this staff; otherwise fall back to the
 /// lowest voice number present on this staff (or `TOP_VOICE` if empty).
+#[allow(dead_code)]
 pub(super) fn primary_voice_for_staff(measure: &crate::model::Measure, staff_filter: i32) -> i32 {
     let preferred = (staff_filter.max(1) - 1) * 4 + 1;
     let mut min_voice: Option<i32> = None;
@@ -247,8 +248,8 @@ pub(super) fn duration_to_jianpu(
 }
 
 /// Slot count for width estimation and even spacing: whole = 4, half dotted = 3, half = 2,
-/// quarter or any duration smaller than quarter = 1. Used so measure width and note positions
-/// follow a single rule.
+/// quarter or any duration smaller than quarter = 1. Kept for test compatibility.
+#[allow(dead_code)]
 pub(super) fn slot_count_for_duration(duration_quarters: f64) -> f64 {
     if duration_quarters >= 4.0 - DURATION_EPS {
         4.0
@@ -262,7 +263,7 @@ pub(super) fn slot_count_for_duration(duration_quarters: f64) -> f64 {
 }
 
 /// Approximate pixel width of the duration suffix (e.g. " -", " - - -", ".") that extends right of the note head.
-/// Used so measure width estimate reserves space and the last note's dash stays inside the measure bar.
+#[allow(dead_code)]
 pub(super) fn jianpu_duration_suffix_width(duration_quarters: f64, dot: bool) -> f64 {
     let (_, suffix_dot, suffix_dashes) = duration_to_jianpu(duration_quarters, dot);
     let mut w = 0.0;
@@ -538,7 +539,9 @@ pub(super) fn jianpu_note_y_positions_for_ties(
 /// Uses the same `note_positions` and same index `i` as lyrics; we center every note head at nx using a single
 /// note-head width (excluding duration suffix), so lyrics centered at nx align with the note.
 /// When a note has duration dashes (half=1, half-dotted=2, whole=3), the digit is drawn at the note position
-/// and each dash is drawn at its own slot position so even spacing matches the slot grid.
+/// and each dash is drawn at its own beat column in `beat_x_map` so dashes align vertically across parts
+/// and receive the same beat spacing as quarter notes.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_jianpu_measure(
     svg: &mut SvgBuilder,
     measure: &crate::model::Measure,
@@ -549,6 +552,7 @@ pub(super) fn render_jianpu_measure(
     key_mode: Option<&str>,
     divisions: i32,
     note_positions: &[f64],
+    beat_x_map: &[(f64, f64)],
     measure_x: f64,
     measure_width: f64,
     left_inset: f64,
@@ -560,20 +564,6 @@ pub(super) fn render_jianpu_measure(
 
     let left_x = measure_x + left_inset;
     let usable_width = (measure_width - left_inset - right_inset).max(0.0);
-    let primary_voice = primary_voice_for_staff(measure, staff_filter);
-
-    // Top layer only: count slots from primary-voice principals as a minimum beat span.
-    let total_slots: f64 = measure
-        .notes
-        .iter()
-        .filter(|n| {
-            n.staff.unwrap_or(1) == staff_filter
-                && n.voice.unwrap_or(TOP_VOICE) == primary_voice
-                && !n.grace
-                && !n.chord
-        })
-        .map(|n| slot_count_for_duration(n.duration as f64 / div))
-        .sum();
 
     let tuplet_groups = find_tuplet_groups(measure, Some(staff_filter));
 
@@ -596,11 +586,11 @@ pub(super) fn render_jianpu_measure(
     }
 
     // Beat onsets (in quarters) for all notes in this measure, used for beat-accurate dash
-    // placement (preventing secondary-voice dashes from spilling across the right barline)
-    // and to suppress redundant secondary-voice rests during sustaining pitched notes.
+    // placement via the shared `beat_x_map` and to suppress redundant secondary-voice rests
+    // during sustaining pitched notes.
     let note_beats = super::beat_map::compute_note_beat_times(&measure.notes, divisions);
 
-    // Total beats in this measure (from the latest note end on this staff, or primary-voice slots).
+    // Fallback total beats in case beat_x_map is empty.
     let measure_total_beats: f64 = measure
         .notes
         .iter()
@@ -608,10 +598,13 @@ pub(super) fn render_jianpu_measure(
         .filter(|(_, n)| n.staff.unwrap_or(1) == staff_filter && !n.grace)
         .map(|(k, n)| note_beats.get(k).copied().unwrap_or(0.0) + n.duration as f64 / div)
         .fold(0.0_f64, f64::max)
-        .max(total_slots)
         .max(1.0);
     let dash_x_for_beat = |beat: f64, note_x: f64| -> f64 {
-        let raw = left_x + (beat / measure_total_beats) * usable_width;
+        let raw = if !beat_x_map.is_empty() {
+            super::beat_map::lookup_beat_x(beat_x_map, beat)
+        } else {
+            left_x + (beat / measure_total_beats) * usable_width
+        };
         let max_x = (measure_x + measure_width - 10.0).max(note_x + 10.0);
         raw.max(note_x + 12.0).min(max_x)
     };
