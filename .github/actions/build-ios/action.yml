@@ -1,0 +1,117 @@
+name: Build iOS
+description: Build Rust scorelib XCFramework and iOS Simulator app bundle
+
+runs:
+  using: composite
+  steps:
+    - name: Copy app icon to iOS Assets
+      shell: bash
+      run: |
+        rm -f ios/SoloBandUltra/SoloBandUltra/Assets.xcassets/AppIcon.appiconset/app-icon-1024.png
+        cp icon/app-icon-1024.png ios/SoloBandUltra/SoloBandUltra/Assets.xcassets/AppIcon.appiconset/app-icon-1024.png
+        rm -f ios/SoloBandUltra/SoloBandUltra/Assets.xcassets/AppIconImage.imageset/app-icon-1024.png
+        cp icon/app-icon-1024.png ios/SoloBandUltra/SoloBandUltra/Assets.xcassets/AppIconImage.imageset/app-icon-1024.png
+
+    - name: Copy fonts to iOS bundle
+      shell: bash
+      run: |
+        mkdir -p ios/SoloBandUltra/SoloBandUltra/Fonts
+        cp assets/fonts/*.ttf ios/SoloBandUltra/SoloBandUltra/Fonts/ 2>/dev/null || true
+        cp assets/fonts/*.otf ios/SoloBandUltra/SoloBandUltra/Fonts/ 2>/dev/null || true
+        cp assets/fonts/*.ttc ios/SoloBandUltra/SoloBandUltra/Fonts/ 2>/dev/null || true
+
+    - name: Show Xcode version
+      shell: bash
+      run: xcodebuild -version
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-ios
+
+    - name: Cache Cargo registry & build
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          rust/target
+        key: ios-cargo-${{ runner.arch }}-${{ hashFiles('rust/Cargo.toml', 'rust/scorelib/Cargo.toml') }}
+        restore-keys: ios-cargo-${{ runner.arch }}-
+
+    - name: Build Rust scorelib (iOS Device + Simulator)
+      shell: bash
+      working-directory: rust/scorelib
+      run: |
+        cp Cargo.toml Cargo.toml.orig
+        sed -i '' 's/crate-type = .*/crate-type = ["lib", "staticlib"]/' Cargo.toml
+        trap "mv Cargo.toml.orig Cargo.toml 2>/dev/null || true" EXIT
+
+        cargo build --release --target aarch64-apple-ios
+        cargo build --release --target aarch64-apple-ios-sim
+        cargo build --release --target x86_64-apple-ios
+
+    - name: Create XCFrameworks
+      shell: bash
+      run: |
+        # Workspace target dir (both crates build here)
+        RUST_TARGET=rust/target
+        LIB_DIR=ios/SoloBandUltra/lib
+        mkdir -p "$LIB_DIR"
+
+        # --- libscorelib.xcframework ---
+        INCLUDE_SCORE=ios/SoloBandUltra/include
+        SIM_FAT_SCORE="${RUST_TARGET}/libscorelib-sim.a"
+        lipo -create \
+          "${RUST_TARGET}/aarch64-apple-ios-sim/release/libscorelib.a" \
+          "${RUST_TARGET}/x86_64-apple-ios/release/libscorelib.a" \
+          -output "$SIM_FAT_SCORE"
+
+        rm -rf "$LIB_DIR/libscorelib.xcframework"
+        xcodebuild -create-xcframework \
+          -library "${RUST_TARGET}/aarch64-apple-ios/release/libscorelib.a" \
+          -headers "$INCLUDE_SCORE" \
+          -library "$SIM_FAT_SCORE" \
+          -headers "$INCLUDE_SCORE" \
+          -output "$LIB_DIR/libscorelib.xcframework"
+        rm -f "$SIM_FAT_SCORE"
+
+    - name: Resolve Swift Package dependencies
+      shell: bash
+      working-directory: ios/SoloBandUltra
+      run: |
+        xcodebuild -resolvePackageDependencies \
+          -project SoloBandUltra.xcodeproj \
+          -scheme SoloBandUltra
+
+    - name: Build iOS app (Release, Simulator)
+      shell: bash
+      working-directory: ios/SoloBandUltra
+      run: |
+        xcodebuild \
+          -project SoloBandUltra.xcodeproj \
+          -scheme SoloBandUltra \
+          -configuration Release \
+          -destination 'generic/platform=iOS Simulator' \
+          -derivedDataPath ./DerivedData \
+          CODE_SIGN_IDENTITY="-" \
+          CODE_SIGNING_REQUIRED=NO \
+          CODE_SIGNING_ALLOWED=NO \
+          build
+
+    - name: Package iOS Simulator app
+      shell: bash
+      working-directory: ios/SoloBandUltra
+      run: |
+        cd DerivedData/Build/Products/Release-iphonesimulator
+        # Zip the .app bundle for distribution
+        ditto -c -k --sequesterRsrc --keepParent SoloBandUltra.app \
+          SoloBandUltra-iOS-Simulator.zip
+        mv SoloBandUltra-iOS-Simulator.zip "$GITHUB_WORKSPACE/"
+
+    - name: Upload iOS artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: ios-simulator-build
+        path: SoloBandUltra-iOS-Simulator.zip
+        if-no-files-found: error
