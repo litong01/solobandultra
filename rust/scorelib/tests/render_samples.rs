@@ -616,6 +616,145 @@ fn render_lord_in_his_holy_temple_jianpu() {
     }
 }
 
+/// Extract `(x, y)` pairs for `<text ...>>{digit}<` jianpu numerals (font-size="22").
+fn extract_jianpu_digit_coords(svg: &str, digit: &str) -> Vec<(f64, f64)> {
+    let needle = format!(">{digit}</text>");
+    let mut out = Vec::new();
+    for line in svg.lines() {
+        if !line.contains("<text ") || !line.contains(r#"font-size="22""#) || !line.contains(&needle) {
+            continue;
+        }
+        let parse_attr = |name: &str| -> Option<f64> {
+            let pat = format!(r#"{name}=""#);
+            let p = line.find(&pat)? + pat.len();
+            let rest = &line[p..];
+            let e = rest.find('"')?;
+            rest[..e].parse().ok()
+        };
+        if let (Some(x), Some(y)) = (parse_attr("x"), parse_attr("y")) {
+            out.push((x, y));
+        }
+    }
+    out
+}
+
+/// Extract `(mid_x, y)` pairs for jianpu duration dashes (`stroke-width="1.8"`).
+fn extract_jianpu_dash_coords(svg: &str) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    for line in svg.lines() {
+        if !line.contains("<line ") || !line.contains(r#"stroke-width="1.8""#) {
+            continue;
+        }
+        let parse_attr = |name: &str| -> Option<f64> {
+            let pat = format!(r#"{name}=""#);
+            let p = line.find(&pat)? + pat.len();
+            let rest = &line[p..];
+            let e = rest.find('"')?;
+            rest[..e].parse().ok()
+        };
+        if let (Some(x1), Some(x2), Some(y1)) = (parse_attr("x1"), parse_attr("x2"), parse_attr("y1")) {
+            out.push(((x1 + x2) / 2.0, y1));
+        }
+    }
+    out
+}
+
+/// Multi-voice jianpu: each voice must stay on its own horizontal row across the measure and
+/// draw its own duration dashes on that row — even when only one voice attacks on a beat
+/// (e.g. a whole note in voice 1 over two half notes in voice 2, like measure 9 of 主在圣殿中).
+#[test]
+fn render_jianpu_multi_voice_keeps_voice_lanes_and_per_voice_dashes() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+<part-list><score-part id="P1"><part-name>Choir</part-name></score-part></part-list>
+<part id="P1">
+  <measure number="1">
+    <attributes>
+      <divisions>4</divisions>
+      <key><fifths>0</fifths></key>
+      <time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef>
+    </attributes>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>16</duration><voice>1</voice><type>whole</type></note>
+    <backup><duration>16</duration></backup>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><voice>2</voice><type>half</type></note>
+    <note><pitch><step>B</step><octave>3</octave></pitch><duration>8</duration><voice>2</voice><type>half</type></note>
+  </measure>
+</part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+    let svg = scorelib::render_score_to_svg(&score, Some(600.0), None, true, 0);
+
+    let d2 = extract_jianpu_digit_coords(&svg, "2");
+    let d1 = extract_jianpu_digit_coords(&svg, "1");
+    let d7 = extract_jianpu_digit_coords(&svg, "7");
+    let dashes = extract_jianpu_dash_coords(&svg);
+
+    assert_eq!(d2.len(), 1, "expected voice-1 whole note 2");
+    assert_eq!(d1.len(), 1, "expected voice-2 first half note 1");
+    assert_eq!(d7.len(), 1, "expected voice-2 second half note 7");
+
+    let y_v1 = d2[0].1;
+    let y_v2 = d1[0].1;
+    assert!(y_v1 < y_v2 - 20.0, "voice 1 ({y_v1}) must sit cleanly above voice 2 ({y_v2})");
+    assert!(
+        (d7[0].1 - y_v2).abs() < 0.5,
+        "voice-2 beat-3 note `7` (y={}) must stay on voice 2's row (y={y_v2}), not jump to center",
+        d7[0].1
+    );
+
+    // Voice 1 whole note gets 3 dashes on y_v1; voice 2's two half notes get 2 dashes on y_v2.
+    let v1_dashes: Vec<_> = dashes.iter().filter(|&&(_, y)| (y - y_v1).abs() < 0.5).collect();
+    let v2_dashes: Vec<_> = dashes.iter().filter(|&&(_, y)| (y - y_v2).abs() < 0.5).collect();
+    assert_eq!(v1_dashes.len(), 3, "expected 3 dashes on voice 1 row, got {v1_dashes:?}");
+    assert_eq!(v2_dashes.len(), 2, "expected 2 dashes on voice 2 row, got {v2_dashes:?}");
+
+    // None of the dashes may collide with `7` at (d7[0].0, d7[0].1).
+    for &(dx, dy) in &dashes {
+        let same_spot = (dx - d7[0].0).abs() < 10.0 && (dy - d7[0].1).abs() < 10.0;
+        assert!(!same_spot, "dash at ({dx}, {dy}) collides with note `7` at {:?}", d7[0]);
+    }
+}
+
+/// Same-voice chords in jianpu must still stack vertically (highest pitch on top), both in a
+/// single-voice staff and inside a voice's band on a multi-voice staff.
+#[test]
+fn render_jianpu_same_voice_chords_stack_vertically() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+<part id="P1">
+  <measure number="1">
+    <attributes>
+      <divisions>4</divisions>
+      <key><fifths>0</fifths></key>
+      <time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef>
+    </attributes>
+    <note><pitch><step>G</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type></note>
+    <note><chord/><pitch><step>E</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type></note>
+    <note><pitch><step>F</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type></note>
+    <backup><duration>16</duration></backup>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration><voice>2</voice><type>whole</type></note>
+  </measure>
+</part>
+</score-partwise>"#;
+    let score = scorelib::parse_bytes(xml.as_bytes(), Some("musicxml")).expect("parse");
+    let svg = scorelib::render_score_to_svg(&score, Some(600.0), None, true, 0);
+
+    let d5 = extract_jianpu_digit_coords(&svg, "5");
+    let d3 = extract_jianpu_digit_coords(&svg, "3");
+    let d4 = extract_jianpu_digit_coords(&svg, "4");
+    let d1 = extract_jianpu_digit_coords(&svg, "1");
+
+    assert_eq!((d5.len(), d3.len(), d4.len(), d1.len()), (1, 1, 1, 1));
+    // Voice 1 chord (G4=5 over E4=3) stacks vertically above voice 2 (C4=1) with no overlap.
+    assert!(d5[0].1 < d3[0].1 - 20.0, "chord top 5 ({}) must be above chord bottom 3 ({})", d5[0].1, d3[0].1);
+    assert!(d3[0].1 < d1[0].1 - 20.0, "voice 1 chord bottom 3 ({}) must be above voice 2 note 1 ({})", d3[0].1, d1[0].1);
+    // Voice 1 single note F4=4 stays centered within voice 1's band (strictly above voice 2).
+    assert!(d4[0].1 < d1[0].1 - 20.0, "voice 1 single note 4 ({}) must stay above voice 2 ({})", d4[0].1, d1[0].1);
+}
+
 /// On a grand-staff part (2 staves), lyrics attached to staff 1 must render between staff 1
 /// and staff 2, while distinct lyrics attached to staff 2 must render below staff 2.
 #[test]

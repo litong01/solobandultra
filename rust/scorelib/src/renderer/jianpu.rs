@@ -484,7 +484,158 @@ pub(super) fn render_key_label(
     svg.text(x, y, &label, JIANPU_KEY_LABEL_FONT, "normal", NOTE_COLOR, "start", None);
 }
 
-/// Y position for each note on this staff for tie rendering (accounts for chord stacking).
+/// Per-voice vertical lane layout on a single jianpu staff within a measure.
+///
+/// Each active pitched voice gets a dedicated vertical band sized to its maximum
+/// simultaneous same-voice chord count in the measure, ordered top-to-bottom by
+/// ascending voice number (e.g. Soprano voice 1 above Alto voice 2).
+struct JianpuVoiceLayout {
+    voice_center_y: std::collections::HashMap<i32, f64>,
+    voice_count: usize,
+    step: f64,
+}
+
+/// Compute per-voice vertical bands for all pitched notes on `staff_filter` in `measure`.
+///
+/// - Single voice with chords: 1 band centered at `center_y`; single notes sit at `center_y`
+///   and same-voice chords stack vertically around `center_y` (highest MIDI pitch on top).
+/// - Multiple voices (e.g. SATB): each voice stays on its own horizontal row across the whole
+///   measure even on beats where only one voice has a new note onset, so single-voice notes
+///   never jump to the vertical center and each voice's duration dashes stay on its own row.
+/// - Multi-voice with same-voice chords: each voice's chord notes stack within that voice's
+///   own vertical band without overlapping other voices.
+fn compute_jianpu_voice_layout(
+    measure: &crate::model::Measure,
+    staff_filter: i32,
+    note_positions: &[f64],
+    center_y: f64,
+) -> JianpuVoiceLayout {
+    const X_EPS: f64 = 0.5;
+    let mut max_chord_by_voice: std::collections::BTreeMap<i32, usize> =
+        std::collections::BTreeMap::new();
+
+    for i in 0..measure.notes.len().min(note_positions.len()) {
+        let note = &measure.notes[i];
+        if note.staff.unwrap_or(1) != staff_filter || note.grace || note.rest || note.pitch.is_none() {
+            continue;
+        }
+        let nx = note_positions[i];
+        // Process each X-group once at its first pitched note index.
+        let is_first = (0..i).all(|k| {
+            let other = &measure.notes[k];
+            other.staff.unwrap_or(1) != staff_filter
+                || other.grace
+                || other.rest
+                || other.pitch.is_none()
+                || (note_positions[k] - nx).abs() > X_EPS
+        });
+        if !is_first {
+            continue;
+        }
+        let mut counts_at_x: std::collections::HashMap<i32, usize> =
+            std::collections::HashMap::new();
+        for k in i..measure.notes.len().min(note_positions.len()) {
+            let other = &measure.notes[k];
+            if other.staff.unwrap_or(1) == staff_filter
+                && !other.grace
+                && !other.rest
+                && other.pitch.is_some()
+                && (note_positions[k] - nx).abs() <= X_EPS
+            {
+                *counts_at_x.entry(other.voice.unwrap_or(TOP_VOICE)).or_insert(0) += 1;
+            }
+        }
+        for (v, cnt) in counts_at_x {
+            let entry = max_chord_by_voice.entry(v).or_insert(0);
+            if cnt > *entry {
+                *entry = cnt;
+            }
+        }
+    }
+
+    let voice_count = max_chord_by_voice.len();
+    let mut voice_center_y = std::collections::HashMap::new();
+    if voice_count == 0 {
+        return JianpuVoiceLayout {
+            voice_center_y,
+            voice_count: 0,
+            step: 0.0,
+        };
+    }
+    if voice_count == 1 {
+        let (&v, _) = max_chord_by_voice.iter().next().unwrap();
+        voice_center_y.insert(v, center_y);
+        return JianpuVoiceLayout {
+            voice_center_y,
+            voice_count: 1,
+            step: 0.0,
+        };
+    }
+
+    let total_slots: usize = max_chord_by_voice.values().sum();
+    let (_, step) = jianpu_chord_layout(total_slots);
+    let mut slot_cursor = 0usize;
+    for (&v, &max_c) in &max_chord_by_voice {
+        let band_center_slot = slot_cursor as f64 + (max_c as f64 - 1.0) / 2.0;
+        let band_y = center_y + (band_center_slot - (total_slots as f64 - 1.0) / 2.0) * step;
+        voice_center_y.insert(v, band_y);
+        slot_cursor += max_c;
+    }
+
+    JianpuVoiceLayout {
+        voice_center_y,
+        voice_count,
+        step,
+    }
+}
+
+/// Compute `(note_index, y)` for all pitched notes in an X-group using `voice_layout`.
+/// Notes within each voice are sorted highest MIDI pitch first so same-voice chords stack top-to-bottom.
+fn jianpu_group_note_ys(
+    measure: &crate::model::Measure,
+    group_indices: &[usize],
+    voice_layout: &JianpuVoiceLayout,
+    center_y: f64,
+) -> Vec<(usize, i32, f64, bool)> {
+    // Group pitched notes by voice (ascending voice order).
+    let mut by_voice: std::collections::BTreeMap<i32, Vec<(usize, i32)>> =
+        std::collections::BTreeMap::new();
+    for &k in group_indices {
+        let n = &measure.notes[k];
+        if !n.rest {
+            if let Some(ref p) = n.pitch {
+                by_voice
+                    .entry(n.voice.unwrap_or(TOP_VOICE))
+                    .or_default()
+                    .push((k, p.to_midi()));
+            }
+        }
+    }
+
+    let mut result = Vec::new();
+    for (voice, mut notes) in by_voice {
+        notes.sort_by_key(|&(_, midi)| std::cmp::Reverse(midi));
+        let count = notes.len();
+        let v_center = voice_layout
+            .voice_center_y
+            .get(&voice)
+            .copied()
+            .unwrap_or(center_y);
+        let step = if voice_layout.voice_count <= 1 {
+            jianpu_chord_layout(count).1
+        } else {
+            voice_layout.step
+        };
+        for (idx, (k, _)) in notes.into_iter().enumerate() {
+            let ny = v_center + (idx as f64 - (count - 1) as f64 / 2.0) * step;
+            let is_voice_bottom = idx + 1 == count;
+            result.push((k, voice, ny, is_voice_bottom));
+        }
+    }
+    result
+}
+
+/// Y position for each note on this staff for tie/slur/lyric rendering (accounts for per-voice lanes and chord stacking).
 pub(super) fn jianpu_note_y_positions_for_ties(
     measure: &crate::model::Measure,
     staff_filter: i32,
@@ -493,6 +644,7 @@ pub(super) fn jianpu_note_y_positions_for_ties(
 ) -> Vec<f64> {
     let center_y = staff_y + STAFF_HEIGHT / 2.0;
     let mut ys = vec![center_y; measure.notes.len()];
+    let voice_layout = compute_jianpu_voice_layout(measure, staff_filter, note_positions, center_y);
     const X_EPS: f64 = 0.5;
     let mut i = 0;
     while i < measure.notes.len() {
@@ -513,22 +665,8 @@ pub(super) fn jianpu_note_y_positions_for_ties(
             i += 1;
             continue;
         }
-        // Stack simultaneous notes vertically (highest MIDI pitch on top, lowest on bottom).
-        let mut pitched: Vec<(usize, i32)> = group_indices
-            .iter()
-            .filter_map(|&k| measure.notes[k].pitch.as_ref().map(|p| (k, p.to_midi())))
-            .collect();
-        pitched.sort_by_key(|&(_, midi)| std::cmp::Reverse(midi));
-        let count = pitched.len();
-        if count <= 1 {
-            for &k in &group_indices {
-                ys[k] = center_y;
-            }
-        } else {
-            let (_, step) = jianpu_chord_layout(count);
-            for (idx, &(k, _)) in pitched.iter().enumerate() {
-                ys[k] = center_y + (idx as f64 - (count - 1) as f64 / 2.0) * step;
-            }
+        for (k, _, ny, _) in jianpu_group_note_ys(measure, &group_indices, &voice_layout, center_y) {
+            ys[k] = ny;
         }
         i += 1;
     }
@@ -608,6 +746,12 @@ pub(super) fn render_jianpu_measure(
         let max_x = (measure_x + measure_width - 10.0).max(note_x + 10.0);
         raw.max(note_x + 12.0).min(max_x)
     };
+
+    // Compute consistent per-voice vertical lanes across this measure so multi-voice parts
+    // (e.g. Soprano + Alto) stay on separate rows even when only one voice attacks on a beat,
+    // while same-voice chords still stack vertically within their voice's band.
+    let voice_layout =
+        compute_jianpu_voice_layout(measure, staff_filter, note_positions, jianpu_center_y);
 
     // Render each note/chord/rest as SVG marks + serif digit; collect underline spans per voice
     // so stacked polyphonic voices (e.g. Soprano + Alto on one staff) each get their own duration
@@ -703,31 +847,15 @@ pub(super) fn render_jianpu_measure(
             continue;
         }
 
-        // Among all non-grace notes on this staff at this position, sort highest MIDI pitch first for vertical stacking.
-        let mut group_notes: Vec<(usize, &crate::model::Note)> = main_indices
-            .iter()
-            .map(|&k| (k, &measure.notes[k]))
-            .collect();
-        group_notes.sort_by_key(|(_, n)| {
-            let rest_last = if n.rest { 1 } else { 0 };
-            let midi = n.pitch.as_ref().map(|p| p.to_midi()).unwrap_or(0);
-            (rest_last, std::cmp::Reverse(midi))
-        });
-        let lead = group_notes
-            .first()
-            .map(|(_, n)| *n)
-            .unwrap_or(note);
-        let duration_quarters = lead.duration as f64 / div;
-        let (underlines, suffix_dot, suffix_dashes) = duration_to_jianpu(duration_quarters, lead.dot);
+        let positioned_notes =
+            jianpu_group_note_ys(measure, &main_indices, &voice_layout, jianpu_center_y);
 
-        let pitched_notes: Vec<&crate::model::Note> = group_notes
-            .iter()
-            .filter_map(|(_, n)| if !n.rest && n.pitch.is_some() { Some(*n) } else { None })
-            .collect();
-
-        let lead_idx = group_notes.first().map(|(idx, _)| *idx).unwrap_or(i);
-        let lead_beat = note_beats.get(lead_idx).copied().unwrap_or(0.0);
-        if pitched_notes.is_empty() {
+        if positioned_notes.is_empty() {
+            let lead_idx = main_indices[0];
+            let lead = &measure.notes[lead_idx];
+            let lead_beat = note_beats.get(lead_idx).copied().unwrap_or(0.0);
+            let duration_quarters = lead.duration as f64 / div;
+            let (underlines, suffix_dot, suffix_dashes) = duration_to_jianpu(duration_quarters, lead.dot);
             draw_jianpu_note(svg, nx, jianpu_center_y, JIANPU_FONT_SIZE, 0, 0, None, underlines, suffix_dot);
             underline_items_by_voice
                 .entry(lead.voice.unwrap_or(TOP_VOICE))
@@ -738,22 +866,15 @@ pub(super) fn render_jianpu_measure(
                 draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
             }
         } else {
-            let count = pitched_notes.len();
-            let (font_size, step) = jianpu_chord_layout(count);
+            let font_size = JIANPU_FONT_SIZE;
             // For same-voice chords, underline only the lowest note of that voice;
             // for distinct stacked voices (e.g. Soprano + Alto), underline each voice independently
-            // using its own note duration and dot.
-            let mut last_idx_for_voice: std::collections::HashMap<i32, usize> =
-                std::collections::HashMap::new();
-            for (idx, pn) in pitched_notes.iter().enumerate() {
-                last_idx_for_voice.insert(pn.voice.unwrap_or(TOP_VOICE), idx);
-            }
-            for (idx, pn) in pitched_notes.iter().enumerate() {
-                let ny = jianpu_center_y + (idx as f64 - (count - 1) as f64 / 2.0) * step;
-                let voice = pn.voice.unwrap_or(TOP_VOICE);
-                let is_voice_bottom = last_idx_for_voice.get(&voice).copied() == Some(idx);
+            // and draw each note's duration dashes on its own vertical row so sustaining voices
+            // never share a single centered dash or collide with another voice's notes.
+            for (note_idx, voice, ny, is_voice_bottom) in positioned_notes {
+                let pn = &measure.notes[note_idx];
                 let pn_dur_q = pn.duration as f64 / div;
-                let (pn_underlines, pn_dot, _) = duration_to_jianpu(pn_dur_q, pn.dot);
+                let (pn_underlines, pn_dot, pn_dashes) = duration_to_jianpu(pn_dur_q, pn.dot);
                 if let Some(ref pitch) = pn.pitch {
                     let (digit, octave_dots, accidental) = pitch_to_jianpu(pitch, key_fifths_for_degree, key_mode);
                     let note_underlines = if is_voice_bottom { pn_underlines } else { 0 };
@@ -765,10 +886,11 @@ pub(super) fn render_jianpu_measure(
                         .or_default()
                         .push((nx, pn_underlines, ny + font_size * 0.48));
                 }
-            }
-            for k in 0..suffix_dashes {
-                let dash_x = dash_x_for_beat(lead_beat + 1.0 + k as f64, nx);
-                draw_jianpu_dash(svg, dash_x, jianpu_center_y, JIANPU_FONT_SIZE);
+                let pn_beat = note_beats.get(note_idx).copied().unwrap_or(0.0);
+                for k in 0..pn_dashes {
+                    let dash_x = dash_x_for_beat(pn_beat + 1.0 + k as f64, nx);
+                    draw_jianpu_dash(svg, dash_x, ny, font_size);
+                }
             }
         }
 
