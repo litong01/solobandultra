@@ -248,6 +248,17 @@ pub fn render_score_to_svg(
         })
         .collect();
 
+    // Precompute once per part whether it has any lyrics (GB/T 46845 §7.3.8 dynamics placement).
+    let part_has_lyrics: Vec<bool> = if use_jianpu {
+        score_for_render
+            .parts
+            .iter()
+            .map(|p| p.measures.iter().any(|m| m.notes.iter().any(|n| !n.lyrics.is_empty())))
+            .collect()
+    } else {
+        vec![false; score_for_render.parts.len()]
+    };
+
     // Open slurs that carry across systems, keyed by (part_idx, staff_num, slur_number)
     let mut global_open_slurs: std::collections::HashMap<(usize, usize, i32), SlurStart> =
         std::collections::HashMap::new();
@@ -822,15 +833,13 @@ pub fn render_score_to_svg(
                     // Dynamics (on top staff of any part that has them)
                     if display_idx == 0 {
                         let dyn_x = ml.beat_x_map.first().map_or(mx + 14.0, |b| b.1);
-                        let part_has_lyrics = part.measures.iter().any(|m| {
-                            m.notes.iter().any(|n| !n.lyrics.is_empty())
-                        });
+                        let has_lyrics = part_has_lyrics[pidx];
                         for dir in &measure.directions {
                             if let Some(ref dyn_str) = dir.dynamics {
                                 // GB/T 46845—2025 §7.3.8(a): in Jianpu, vocal dynamics sit above the staff
                                 // and instrumental dynamics sit below when placement is not explicitly set.
                                 let eff_placement = if use_jianpu && dir.placement.is_none() {
-                                    Some(if part_has_lyrics { "above" } else { "below" })
+                                    Some(if has_lyrics { "above" } else { "below" })
                                 } else {
                                     dir.placement.as_deref()
                                 };
