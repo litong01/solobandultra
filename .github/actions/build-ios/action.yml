@@ -1,6 +1,12 @@
 name: Build iOS
 description: Build Rust scorelib XCFramework and iOS Simulator app bundle
 
+inputs:
+  team-id:
+    description: Apple Developer Team ID (pass secrets.TEAM_ID from the calling workflow)
+    required: false
+    default: ''
+
 runs:
   using: composite
   steps:
@@ -87,7 +93,15 @@ runs:
     - name: Build iOS app (Release, Simulator)
       shell: bash
       working-directory: ios/SoloBandUltra
+      env:
+        TEAM_ID: ${{ inputs.team-id }}
       run: |
+        # Only override the project's team when the TEAM_ID secret is set.
+        TEAM_ARGS=()
+        if [ -n "$TEAM_ID" ]; then
+          TEAM_ARGS+=("DEVELOPMENT_TEAM=$TEAM_ID")
+        fi
+
         xcodebuild \
           -project SoloBandUltra.xcodeproj \
           -scheme SoloBandUltra \
@@ -97,6 +111,7 @@ runs:
           CODE_SIGN_IDENTITY="-" \
           CODE_SIGNING_REQUIRED=NO \
           CODE_SIGNING_ALLOWED=NO \
+          "${TEAM_ARGS[@]}" \
           build
 
     - name: Package iOS Simulator app

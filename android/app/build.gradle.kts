@@ -43,7 +43,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.solobandultra.app"
+        applicationId = "com.mysoloband.app"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

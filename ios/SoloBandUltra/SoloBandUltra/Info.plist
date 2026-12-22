@@ -121,7 +121,7 @@
 				<string>solobandultra</string>
 			</array>
 			<key>CFBundleURLName</key>
-			<string>com.solobandultra.app</string>
+			<string>com.mysoloband.app</string>
 		</dict>
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
