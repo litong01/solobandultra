@@ -1,16 +1,10 @@
-name: iOS TestFlight Upload
+name: iOS Upload
 
 # Builds a signed App Store archive and uploads it to App Store Connect.
-# workflow_dispatch only appears in the Actions tab once this file is on main.
-# Until then, a push to ios-app-store-setup starts the upload. Pushes to main
-# do not.
+# Manual only: run it from the Actions tab and pick the branch. Pushes and tags
+# never upload to Apple.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - ios-app-store-setup
-    tags:
-      - 'ios-v*'
 
 concurrency:
   group: testflight-${{ github.ref }}
