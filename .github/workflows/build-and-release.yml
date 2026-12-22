@@ -34,6 +34,8 @@ jobs:
 
       - name: Build iOS app
         uses: ./.github/actions/build-ios
+        with:
+          team-id: ${{ secrets.TEAM_ID }}
 
   build-ios-fallback:
     name: Build iOS (Fallback)
@@ -46,6 +48,8 @@ jobs:
 
       - name: Build iOS app
         uses: ./.github/actions/build-ios
+        with:
+          team-id: ${{ secrets.TEAM_ID }}
 
   # ─────────────────────────────────────────────
   # Android Build (Ubuntu runner with Gradle + Rust)
