@@ -13,7 +13,7 @@ concurrency:
 jobs:
   archive-and-upload:
     name: Archive and upload to App Store Connect
-    runs-on: xcode-27
+    runs-on: macos-26
     env:
       TEAM_ID: ${{ secrets.TEAM_ID }}
       BUNDLE_ID: com.mysoloband.app
