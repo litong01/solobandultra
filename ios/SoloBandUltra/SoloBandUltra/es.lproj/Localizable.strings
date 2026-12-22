@@ -92,3 +92,12 @@
 "pdf_unable_to_open" = "No se puede abrir el PDF";
 
 "source_bundled" = "Partituras incluidas";
+
+/* Account */
+"section_account" = "Cuenta";
+"delete_account" = "Eliminar cuenta";
+"delete_account_confirm_title" = "¿Eliminar cuenta?";
+"delete_account_confirm_message" = "Se eliminarán de forma permanente tu cuenta y los datos asociados. Esta acción no se puede deshacer.";
+"delete_account_confirm_action" = "Eliminar";
+"delete_account_error_title" = "No se pudo eliminar la cuenta";
+"cancel" = "Cancelar";

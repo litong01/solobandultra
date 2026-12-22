@@ -92,3 +92,12 @@
 "pdf_unable_to_open" = "PDF konnte nicht geöffnet werden";
 
 "source_bundled" = "Mitgelieferte Noten";
+
+/* Account */
+"section_account" = "Konto";
+"delete_account" = "Konto löschen";
+"delete_account_confirm_title" = "Konto löschen?";
+"delete_account_confirm_message" = "Ihr Konto und die zugehörigen Daten werden dauerhaft gelöscht. Dieser Vorgang kann nicht rückgängig gemacht werden.";
+"delete_account_confirm_action" = "Löschen";
+"delete_account_error_title" = "Konto konnte nicht gelöscht werden";
+"cancel" = "Abbrechen";

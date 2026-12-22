@@ -92,3 +92,12 @@
 "pdf_unable_to_open" = "Impossible d'ouvrir le PDF";
 
 "source_bundled" = "Partitions incluses";
+
+/* Account */
+"section_account" = "Compte";
+"delete_account" = "Supprimer le compte";
+"delete_account_confirm_title" = "Supprimer le compte ?";
+"delete_account_confirm_message" = "Votre compte et les données associées seront définitivement supprimés. Cette action est irréversible.";
+"delete_account_confirm_action" = "Supprimer";
+"delete_account_error_title" = "Impossible de supprimer le compte";
+"cancel" = "Annuler";

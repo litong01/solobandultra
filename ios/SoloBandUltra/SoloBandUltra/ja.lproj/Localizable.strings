@@ -101,3 +101,12 @@
 
 /* Source */
 "source_bundled" = "同梱楽譜";
+
+/* Account */
+"section_account" = "アカウント";
+"delete_account" = "アカウントを削除";
+"delete_account_confirm_title" = "アカウントを削除しますか？";
+"delete_account_confirm_message" = "アカウントと関連データが完全に削除されます。この操作は元に戻せません。";
+"delete_account_confirm_action" = "削除";
+"delete_account_error_title" = "アカウントを削除できません";
+"cancel" = "キャンセル";

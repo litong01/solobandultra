@@ -99,3 +99,12 @@
 
 /* Source */
 "source_bundled" = "Bundled Sheet Music";
+
+/* Account */
+"section_account" = "Account";
+"delete_account" = "Delete Account";
+"delete_account_confirm_title" = "Delete Account?";
+"delete_account_confirm_message" = "This will permanently delete your account and associated data. This action cannot be undone.";
+"delete_account_confirm_action" = "Delete";
+"delete_account_error_title" = "Unable to Delete Account";
+"cancel" = "Cancel";

@@ -91,4 +91,62 @@ class AuthManager: ObservableObject {
             }
         }
     }
+
+    // MARK: - Delete Account
+
+    enum DeleteAccountError: LocalizedError {
+        case missingServerUrl
+        case invalidServerUrl
+        case serverError(Int, String?)
+
+        var errorDescription: String? {
+            switch self {
+            case .missingServerUrl:
+                return "Server URL is not configured."
+            case .invalidServerUrl:
+                return "Invalid server URL."
+            case .serverError(let code, let body):
+                if let body = body, !body.isEmpty {
+                    return "Failed to delete account (HTTP \(code)): \(body)"
+                }
+                return "Failed to delete account (HTTP \(code))."
+            }
+        }
+    }
+
+    /// Permanently delete the signed-in user's account via `DELETE /account`,
+    /// then clear local credentials and sign out.
+    func deleteAccount() async throws {
+        let rawBase = (Bundle.main.object(forInfoDictionaryKey: "CHOIR_WS_BASE_URL") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !rawBase.isEmpty else { throw DeleteAccountError.missingServerUrl }
+        let baseUrl = rawBase.hasSuffix("/") ? String(rawBase.dropLast()) : rawBase
+        guard let url = URL(string: "\(baseUrl)/account") else {
+            throw DeleteAccountError.invalidServerUrl
+        }
+
+        let token = try await getAccessToken()
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw DeleteAccountError.serverError(0, nil)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw DeleteAccountError.serverError(http.statusCode, body)
+        }
+
+        // Clear local user-specific data and sign out.
+        UserDefaults.standard.removeObject(forKey: "lastChoirName")
+        UserDefaults.standard.removeObject(forKey: "lastChoirPassword")
+        await MainActor.run {
+            self.isAuthenticated = false
+            self.pendingAction = nil
+            self.logout()
+        }
+    }
 }

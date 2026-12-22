@@ -558,6 +558,7 @@ struct SettingsSheet: View {
     @ObservedObject var midiSettings: MidiSettings
     @Binding var isPresented: Bool
     @ObservedObject var appLanguage: AppLanguage
+    @EnvironmentObject var authManager: AuthManager
 
     // ── Working copies of settings (only applied when Apply is tapped) ──
     @State private var selectedSourceId: String = "bundled"
@@ -581,6 +582,9 @@ struct SettingsSheet: View {
     @State private var staffStavesList: String = ""
     @State private var selectedLanguageCode: String = ""
     @State private var showLockedAlert: Bool = false
+    @State private var showDeleteConfirm: Bool = false
+    @State private var isDeletingAccount: Bool = false
+    @State private var deleteAccountError: String?
 
     /// Available music sources: built-in bundle + any loaded .mbk bundles.
     private var musicSources: [MusicSource] {
@@ -933,6 +937,27 @@ struct SettingsSheet: View {
                         }
                         .padding(.vertical, 4)
                     }
+
+                    // ── Account ──
+                    SettingsSection(L10n.string("section_account", language: selectedLanguageCode)) {
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            HStack {
+                                if isDeletingAccount {
+                                    ProgressView()
+                                        .tint(.red)
+                                } else {
+                                    Image(systemName: "trash")
+                                }
+                                Text(L10n.string("delete_account", language: selectedLanguageCode))
+                                    .font(.settingsLabel)
+                                Spacer()
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .disabled(isDeletingAccount)
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 32)
@@ -954,6 +979,42 @@ struct SettingsSheet: View {
                 Button(L10n.string("ok", language: selectedLanguageCode), role: .cancel) {}
             } message: {
                 Text(L10n.string("piece_locked_message", language: selectedLanguageCode))
+            }
+            .alert(L10n.string("delete_account_confirm_title", language: selectedLanguageCode), isPresented: $showDeleteConfirm) {
+                Button(L10n.string("cancel", language: selectedLanguageCode), role: .cancel) {}
+                Button(L10n.string("delete_account_confirm_action", language: selectedLanguageCode), role: .destructive) {
+                    performDeleteAccount()
+                }
+            } message: {
+                Text(L10n.string("delete_account_confirm_message", language: selectedLanguageCode))
+            }
+            .alert(L10n.string("delete_account_error_title", language: selectedLanguageCode), isPresented: .init(
+                get: { deleteAccountError != nil },
+                set: { if !$0 { deleteAccountError = nil } }
+            )) {
+                Button(L10n.string("ok", language: selectedLanguageCode), role: .cancel) {
+                    deleteAccountError = nil
+                }
+            } message: {
+                Text(deleteAccountError ?? "")
+            }
+        }
+    }
+
+    private func performDeleteAccount() {
+        isDeletingAccount = true
+        Task {
+            do {
+                try await authManager.deleteAccount()
+                await MainActor.run {
+                    isDeletingAccount = false
+                    isPresented = false
+                }
+            } catch {
+                await MainActor.run {
+                    isDeletingAccount = false
+                    deleteAccountError = error.localizedDescription
+                }
             }
         }
     }

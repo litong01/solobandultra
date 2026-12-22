@@ -92,3 +92,12 @@
 "pdf_unable_to_open" = "无法打开 PDF";
 
 "source_bundled" = "内置乐谱";
+
+/* Account */
+"section_account" = "账号";
+"delete_account" = "删除账号";
+"delete_account_confirm_title" = "确定删除账号？";
+"delete_account_confirm_message" = "此操作将永久删除您的账号及相关数据，且无法撤销。";
+"delete_account_confirm_action" = "删除";
+"delete_account_error_title" = "无法删除账号";
+"cancel" = "取消";

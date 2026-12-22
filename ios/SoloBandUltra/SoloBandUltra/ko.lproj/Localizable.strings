@@ -101,3 +101,12 @@
 
 /* Source */
 "source_bundled" = "번들 악보";
+
+/* Account */
+"section_account" = "계정";
+"delete_account" = "계정 삭제";
+"delete_account_confirm_title" = "계정을 삭제하시겠습니까?";
+"delete_account_confirm_message" = "계정 및 관련 데이터가 영구적으로 삭제되며 되돌릴 수 없습니다.";
+"delete_account_confirm_action" = "삭제";
+"delete_account_error_title" = "계정을 삭제할 수 없습니다";
+"cancel" = "취소";
