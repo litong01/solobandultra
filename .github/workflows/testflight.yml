@@ -88,6 +88,35 @@ jobs:
       - name: Archive app (Release, device)
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
+          # Scope manual signing strictly to the SoloBandUltra Release target so
+          # Swift Package Manager resource bundles (e.g. AppAuth_AppAuthCore)
+          # do not inherit PROVISIONING_PROFILE_SPECIFIER.
+          python3 - <<'PY'
+          import os, re
+
+          pbx_path = "SoloBandUltra.xcodeproj/project.pbxproj"
+          with open(pbx_path, "r", encoding="utf-8") as f:
+              text = f.read()
+
+          team_id = os.environ["TEAM_ID"]
+          profile_name = os.environ["PROFILE_NAME"]
+
+          pattern = re.compile(
+              r'(AA0000000000000000000C06 /\* Release \*/ = \{\s*isa = XCBuildConfiguration;\s*buildSettings = \{.*?)CODE_SIGN_STYLE = Automatic;',
+              re.DOTALL,
+          )
+          replacement = (
+              r'\1CODE_SIGN_STYLE = Manual;\n'
+              f'\t\t\t\tCODE_SIGN_IDENTITY = "Apple Distribution";\n'
+              f'\t\t\t\tDEVELOPMENT_TEAM = {team_id};\n'
+              f'\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "{profile_name}";'
+          )
+          new_text, count = pattern.subn(replacement, text, count=1)
+          assert count == 1, "Failed to locate SoloBandUltra Release configuration in project.pbxproj"
+          with open(pbx_path, "w", encoding="utf-8") as f:
+              f.write(new_text)
+          PY
+
           xcodebuild archive \
             -project SoloBandUltra.xcodeproj \
             -scheme SoloBandUltra \
@@ -95,10 +124,6 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/SoloBandUltra.xcarchive" \
             -derivedDataPath ./DerivedData-device \
-            DEVELOPMENT_TEAM="$TEAM_ID" \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="Apple Distribution" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
 
       - name: Export IPA
