@@ -1,4 +1,4 @@
-name: iOS TestFlight Upload
+name: iOS Upload
 
 # Builds a signed App Store archive and uploads it to App Store Connect.
 # Manual only: run it from the Actions tab and pick the branch. Pushes and tags
