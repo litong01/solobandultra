@@ -346,8 +346,9 @@ pub(super) fn compute_layout_with_staff_filter(
                 let nominal_q = running_times[mi]
                     .as_ref()
                     .map(|ts| {
+                        let safe_beats = if ts.beats > 0 { ts.beats } else { 4 };
                         let safe_bt = if ts.beat_type > 0 { ts.beat_type } else { 4 };
-                        ts.beats as f64 * 4.0 / safe_bt as f64
+                        safe_beats as f64 * 4.0 / safe_bt as f64
                     })
                     .unwrap_or(4.0);
                 let total_q = if mi < ref_part.measures.len() && ref_part.measures[mi].implicit {
@@ -355,7 +356,7 @@ pub(super) fn compute_layout_with_staff_filter(
                     let mut total_divs = 0i32;
                     for note in &ref_part.measures[mi].notes {
                         if !note.chord && !note.grace {
-                            total_divs += note.duration;
+                            total_divs = total_divs.saturating_add(note.duration.max(0));
                         }
                     }
                     let actual = total_divs as f64 / div as f64;
@@ -478,7 +479,7 @@ pub(super) fn compute_layout_with_staff_filter(
         };
         let x_start = PAGE_MARGIN_LEFT + extra_prefix + prefix_width;
         let x_end = PAGE_MARGIN_LEFT + content_width;
-        let available = x_end - x_start;
+        let available = (x_end - x_start).max(1.0);
 
         let (measure_weights, scale) = if use_jianpu && !measure_estimated_widths.is_empty() {
             let weights: Vec<f64> = group
@@ -609,8 +610,9 @@ pub(super) fn compute_layout_with_staff_filter(
             let nominal_quarters = running_times[mi]
                 .as_ref()
                 .map(|ts| {
+                    let safe_beats = if ts.beats > 0 { ts.beats } else { 4 };
                     let safe_bt = if ts.beat_type > 0 { ts.beat_type } else { 4 };
-                    ts.beats as f64 * 4.0 / safe_bt as f64
+                    safe_beats as f64 * 4.0 / safe_bt as f64
                 })
                 .unwrap_or(4.0);
             // For pickup/implicit measures, use the actual note content duration
@@ -620,7 +622,7 @@ pub(super) fn compute_layout_with_staff_filter(
                 let mut total_divs = 0i32;
                 for note in &ref_part.measures[mi].notes {
                     if !note.chord && !note.grace {
-                        total_divs += note.duration;
+                        total_divs = total_divs.saturating_add(note.duration.max(0));
                     }
                 }
                 let actual = total_divs as f64 / div as f64;

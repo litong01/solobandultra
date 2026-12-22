@@ -2,8 +2,47 @@
 //!
 //! Also contains VexFlow outline → SVG path conversion helpers.
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
 use super::constants::*;
 use super::glyphs::*;
+
+/// Single-pass XML text escaper. Borrows the input with zero allocation when no
+/// special characters (`&`, `<`, `>`) are present.
+pub(super) fn escape_xml_text(s: &str) -> Cow<'_, str> {
+    if !s.bytes().any(|b| b == b'&' || b == b'<' || b == b'>') {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Single-pass XML attribute escaper (escapes `&`, `<`, `>`, `"`).
+fn escape_xml_attr(s: &str) -> Cow<'_, str> {
+    if !s.bytes().any(|b| b == b'&' || b == b'<' || b == b'>' || b == b'"') {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
+        }
+    }
+    Cow::Owned(out)
+}
 
 // ═══════════════════════════════════════════════════════════════════════
 // SvgBuilder
@@ -17,15 +56,20 @@ pub(super) struct SvgBuilder {
 
 impl SvgBuilder {
     pub(super) fn new(width: f64, height: f64) -> Self {
+        let safe_w = if width.is_finite() && width > 0.0 { width } else { DEFAULT_PAGE_WIDTH };
+        let safe_h = if height.is_finite() && height > 0.0 { height } else { 100.0 };
         Self {
-            elements: Vec::new(),
-            width,
-            height,
+            elements: Vec::with_capacity(256),
+            width: safe_w,
+            height: safe_h,
         }
     }
 
     pub(super) fn build(self) -> String {
-        let mut svg = format!(
+        let body_bytes: usize = self.elements.iter().map(|el| el.len() + 3).sum();
+        let mut svg = String::with_capacity(body_bytes + 256);
+        let _ = write!(
+            svg,
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}" width="{}" height="{}" style="font-family: 'Edwin', 'Georgia', serif;">"#,
             self.width, self.height, self.width, self.height
         );
@@ -78,17 +122,18 @@ impl SvgBuilder {
         anchor: &str,
         dominant_baseline: Option<&str>,
     ) {
-        let escaped = content
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-        let baseline_attr = dominant_baseline
-            .map(|b| format!(r#" dominant-baseline="{}""#, b))
-            .unwrap_or_default();
-        self.elements.push(format!(
-            r#"<text x="{:.1}" y="{:.1}" font-size="{:.0}" font-weight="{}" fill="{}" text-anchor="{}"{}>{}</text>"#,
-            x, y, size, weight, fill, anchor, baseline_attr, escaped
-        ));
+        let escaped = escape_xml_text(content);
+        let mut el = String::with_capacity(96 + escaped.len());
+        let _ = write!(
+            el,
+            r#"<text x="{:.1}" y="{:.1}" font-size="{:.0}" font-weight="{}" fill="{}" text-anchor="{}""#,
+            x, y, size, weight, fill, anchor
+        );
+        if let Some(b) = dominant_baseline {
+            let _ = write!(el, r#" dominant-baseline="{}""#, b);
+        }
+        let _ = write!(el, ">{}</text>", escaped);
+        self.elements.push(el);
     }
 
     /// Render a styled text element with optional font-family, font-style, and dominant-baseline.
@@ -98,38 +143,29 @@ impl SvgBuilder {
         font_family: Option<&str>, font_style: Option<&str>,
         dominant_baseline: Option<&str>,
     ) {
-        let escaped = content
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-
-        let mut attrs = format!(
-            r#"x="{:.1}" y="{:.1}" font-size="{:.0}" font-weight="{}" fill="{}" text-anchor="{}""#,
+        let escaped = escape_xml_text(content);
+        let mut el = String::with_capacity(128 + escaped.len());
+        let _ = write!(
+            el,
+            r#"<text x="{:.1}" y="{:.1}" font-size="{:.0}" font-weight="{}" fill="{}" text-anchor="{}""#,
             x, y, size, weight, fill, anchor
         );
         if let Some(family) = font_family {
-            let esc_family = family
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-                .replace('"', "&quot;");
-            attrs.push_str(&format!(r#" font-family="{}""#, esc_family));
+            let _ = write!(el, r#" font-family="{}""#, escape_xml_attr(family));
         }
         if let Some(style) = font_style {
-            attrs.push_str(&format!(r#" font-style="{}""#, style));
+            let _ = write!(el, r#" font-style="{}""#, style);
         }
         if let Some(db) = dominant_baseline {
-            attrs.push_str(&format!(r#" dominant-baseline="{}""#, db));
+            let _ = write!(el, r#" dominant-baseline="{}""#, db);
         }
-        self.elements.push(format!("<text {}>{}</text>", attrs, escaped));
+        let _ = write!(el, ">{}</text>", escaped);
+        self.elements.push(el);
     }
 
     /// Render chord symbols matching OSMD style: Times New Roman, normal weight, no letter-spacing
     pub(super) fn chord_text(&mut self, x: f64, y: f64, content: &str, size: f64, fill: &str) {
-        let escaped = content
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
+        let escaped = escape_xml_text(content);
         self.elements.push(format!(
             r#"<text x="{:.1}" y="{:.1}" font-family="Times New Roman, serif" font-size="{:.0}" font-weight="normal" fill="{}" text-anchor="start">{}</text>"#,
             x, y, size, fill, escaped
@@ -335,53 +371,65 @@ C496.768,229.887,478.256,211.365,455.486,211.365z";
 /// Convert a VexFlow glyph outline string to an SVG path `d` attribute.
 ///
 /// The y-axis is inverted (font y goes up; SVG y goes down).
+/// Writes directly into a single pre-sized buffer without intermediate token/string allocations.
 pub(super) fn vexflow_outline_to_svg(outline: &str, scale: f64, ox: f64, oy: f64) -> String {
-    let tokens: Vec<&str> = outline.split_whitespace().collect();
-    let mut path = String::with_capacity(outline.len());
-    let mut i = 0;
+    let mut path = String::with_capacity(outline.len() + 16);
+    let mut tokens = outline.split_whitespace();
+    let parse_f = |tok: Option<&str>| tok.and_then(|t| t.parse::<f64>().ok()).unwrap_or(0.0);
 
-    while i < tokens.len() {
-        match tokens[i] {
-            "m" if i + 2 < tokens.len() => {
-                let x: f64 = tokens[i + 1].parse().unwrap_or(0.0);
-                let y: f64 = tokens[i + 2].parse().unwrap_or(0.0);
-                path.push_str(&format!("M{:.1} {:.1}", ox + x * scale, oy - y * scale));
-                i += 3;
+    while let Some(cmd) = tokens.next() {
+        match cmd {
+            "m" => {
+                if let (Some(tx), Some(ty)) = (tokens.next(), tokens.next()) {
+                    let x = tx.parse::<f64>().unwrap_or(0.0);
+                    let y = ty.parse::<f64>().unwrap_or(0.0);
+                    let _ = write!(path, "M{:.1} {:.1}", ox + x * scale, oy - y * scale);
+                }
             }
-            "l" if i + 2 < tokens.len() => {
-                let x: f64 = tokens[i + 1].parse().unwrap_or(0.0);
-                let y: f64 = tokens[i + 2].parse().unwrap_or(0.0);
-                path.push_str(&format!("L{:.1} {:.1}", ox + x * scale, oy - y * scale));
-                i += 3;
+            "l" => {
+                if let (Some(tx), Some(ty)) = (tokens.next(), tokens.next()) {
+                    let x = tx.parse::<f64>().unwrap_or(0.0);
+                    let y = ty.parse::<f64>().unwrap_or(0.0);
+                    let _ = write!(path, "L{:.1} {:.1}", ox + x * scale, oy - y * scale);
+                }
             }
-            "b" if i + 6 < tokens.len() => {
-                let ex: f64  = tokens[i + 1].parse().unwrap_or(0.0);
-                let ey: f64  = tokens[i + 2].parse().unwrap_or(0.0);
-                let c1x: f64 = tokens[i + 3].parse().unwrap_or(0.0);
-                let c1y: f64 = tokens[i + 4].parse().unwrap_or(0.0);
-                let c2x: f64 = tokens[i + 5].parse().unwrap_or(0.0);
-                let c2y: f64 = tokens[i + 6].parse().unwrap_or(0.0);
-                path.push_str(&format!(
-                    "C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
-                    ox + c1x * scale, oy - c1y * scale,
-                    ox + c2x * scale, oy - c2y * scale,
-                    ox + ex * scale,  oy - ey * scale,
-                ));
-                i += 7;
+            "b" => {
+                let (t1, t2, t3, t4, t5, t6) = (
+                    tokens.next(), tokens.next(), tokens.next(),
+                    tokens.next(), tokens.next(), tokens.next(),
+                );
+                if t6.is_some() {
+                    let ex = parse_f(t1);
+                    let ey = parse_f(t2);
+                    let c1x = parse_f(t3);
+                    let c1y = parse_f(t4);
+                    let c2x = parse_f(t5);
+                    let c2y = parse_f(t6);
+                    let _ = write!(
+                        path,
+                        "C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+                        ox + c1x * scale, oy - c1y * scale,
+                        ox + c2x * scale, oy - c2y * scale,
+                        ox + ex * scale,  oy - ey * scale,
+                    );
+                }
             }
-            "q" if i + 4 < tokens.len() => {
-                let ex: f64 = tokens[i + 1].parse().unwrap_or(0.0);
-                let ey: f64 = tokens[i + 2].parse().unwrap_or(0.0);
-                let cx: f64 = tokens[i + 3].parse().unwrap_or(0.0);
-                let cy: f64 = tokens[i + 4].parse().unwrap_or(0.0);
-                path.push_str(&format!(
-                    "Q{:.1} {:.1} {:.1} {:.1}",
-                    ox + cx * scale, oy - cy * scale,
-                    ox + ex * scale, oy - ey * scale,
-                ));
-                i += 5;
+            "q" => {
+                let (t1, t2, t3, t4) = (tokens.next(), tokens.next(), tokens.next(), tokens.next());
+                if t4.is_some() {
+                    let ex = parse_f(t1);
+                    let ey = parse_f(t2);
+                    let cx = parse_f(t3);
+                    let cy = parse_f(t4);
+                    let _ = write!(
+                        path,
+                        "Q{:.1} {:.1} {:.1} {:.1}",
+                        ox + cx * scale, oy - cy * scale,
+                        ox + ex * scale, oy - ey * scale,
+                    );
+                }
             }
-            _ => { i += 1; }
+            _ => {}
         }
     }
 
@@ -391,35 +439,46 @@ pub(super) fn vexflow_outline_to_svg(outline: &str, scale: f64, ox: f64, oy: f64
 
 /// Convert a VexFlow font outline to a standard SVG path (Y-negated, no offset).
 pub(super) fn vf_outline_to_svg(outline: &str, scale: f64) -> String {
-    let mut result = String::with_capacity(outline.len());
-    let parts: Vec<&str> = outline.split_whitespace().collect();
-    let mut i = 0;
-    while i < parts.len() {
-        match parts[i] {
-            "m" if i + 2 < parts.len() => {
-                let x: f64 = parts[i+1].parse().unwrap_or(0.0) * scale;
-                let y: f64 = parts[i+2].parse().unwrap_or(0.0) * -scale;
-                result.push_str(&format!("M{:.2},{:.2}", x, y));
-                i += 3;
+    let mut result = String::with_capacity(outline.len() + 16);
+    let mut tokens = outline.split_whitespace();
+    let parse_f = |tok: Option<&str>| tok.and_then(|t| t.parse::<f64>().ok()).unwrap_or(0.0);
+
+    while let Some(cmd) = tokens.next() {
+        match cmd {
+            "m" => {
+                if let (Some(tx), Some(ty)) = (tokens.next(), tokens.next()) {
+                    let x = tx.parse::<f64>().unwrap_or(0.0) * scale;
+                    let y = ty.parse::<f64>().unwrap_or(0.0) * -scale;
+                    let _ = write!(result, "M{:.2},{:.2}", x, y);
+                }
             }
-            "l" if i + 2 < parts.len() => {
-                let x: f64 = parts[i+1].parse().unwrap_or(0.0) * scale;
-                let y: f64 = parts[i+2].parse().unwrap_or(0.0) * -scale;
-                result.push_str(&format!("L{:.2},{:.2}", x, y));
-                i += 3;
+            "l" => {
+                if let (Some(tx), Some(ty)) = (tokens.next(), tokens.next()) {
+                    let x = tx.parse::<f64>().unwrap_or(0.0) * scale;
+                    let y = ty.parse::<f64>().unwrap_or(0.0) * -scale;
+                    let _ = write!(result, "L{:.2},{:.2}", x, y);
+                }
             }
-            "b" if i + 6 < parts.len() => {
-                let ex: f64 = parts[i+1].parse().unwrap_or(0.0) * scale;
-                let ey: f64 = parts[i+2].parse().unwrap_or(0.0) * -scale;
-                let c1x: f64 = parts[i+3].parse().unwrap_or(0.0) * scale;
-                let c1y: f64 = parts[i+4].parse().unwrap_or(0.0) * -scale;
-                let c2x: f64 = parts[i+5].parse().unwrap_or(0.0) * scale;
-                let c2y: f64 = parts[i+6].parse().unwrap_or(0.0) * -scale;
-                result.push_str(&format!("C{:.2},{:.2},{:.2},{:.2},{:.2},{:.2}",
-                    c1x, c1y, c2x, c2y, ex, ey));
-                i += 7;
+            "b" => {
+                let (t1, t2, t3, t4, t5, t6) = (
+                    tokens.next(), tokens.next(), tokens.next(),
+                    tokens.next(), tokens.next(), tokens.next(),
+                );
+                if t6.is_some() {
+                    let ex = parse_f(t1) * scale;
+                    let ey = parse_f(t2) * -scale;
+                    let c1x = parse_f(t3) * scale;
+                    let c1y = parse_f(t4) * -scale;
+                    let c2x = parse_f(t5) * scale;
+                    let c2y = parse_f(t6) * -scale;
+                    let _ = write!(
+                        result,
+                        "C{:.2},{:.2},{:.2},{:.2},{:.2},{:.2}",
+                        c1x, c1y, c2x, c2y, ex, ey
+                    );
+                }
             }
-            _ => { i += 1; }
+            _ => {}
         }
     }
     result.push('Z');

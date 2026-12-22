@@ -159,7 +159,7 @@ pub fn render_score_to_svg(
     transpose_semitones: i32,
 ) -> String {
     let page_width = match page_width {
-        Some(w) if w > 0.0 => w,
+        Some(w) if w.is_finite() && w > 0.0 => w.clamp(200.0, 10000.0),
         _ => DEFAULT_PAGE_WIDTH,
     };
 
@@ -348,7 +348,7 @@ pub fn render_score_to_svg(
                     render_staff_lines(&mut svg, sys_prefix_x, system.x_end, staff_y);
 
                     if system.show_clef {
-                        if let Some(ref clef) = ps.clefs[staff_num] {
+                        if let Some(clef) = ps.clefs.get(staff_num).and_then(|c| c.as_ref()) {
                             render_clef(&mut svg, sys_prefix_x + 5.0, staff_y, clef);
                         }
                     }
@@ -357,7 +357,7 @@ pub fn render_score_to_svg(
                     if let Some(ref key) = ps.key {
                         render_key_signature(
                             &mut svg, key_x, staff_y, key,
-                            ps.clefs[staff_num].as_ref(),
+                            ps.clefs.get(staff_num).and_then(|c| c.as_ref()),
                         );
                     }
 
@@ -785,11 +785,12 @@ pub fn render_score_to_svg(
                             if let Some(prev_fifths) = ml.prev_key_fifths {
                                 let new_fifths = ps.key.as_ref().map_or(0, |k| k.fifths);
                                 let num_naturals = cancellation_natural_count(prev_fifths, new_fifths) as usize;
+                                let clef_ref = ps.clefs.get(staff_num).and_then(|c| c.as_ref());
                                 if num_naturals > 0 {
                                     let positions = if prev_fifths > 0 {
-                                        sharp_positions(ps.clefs[staff_num].as_ref())
+                                        sharp_positions(clef_ref)
                                     } else {
-                                        flat_positions(ps.clefs[staff_num].as_ref())
+                                        flat_positions(clef_ref)
                                     };
                                     for i in 0..num_naturals.min(positions.len()) {
                                         let ny = staff_y + positions[i] as f64 * 5.0;
@@ -802,7 +803,7 @@ pub fn render_score_to_svg(
                             if let Some(ref key) = ps.key {
                                 render_key_signature(
                                     &mut svg, inline_x, staff_y, key,
-                                    ps.clefs[staff_num].as_ref(),
+                                    ps.clefs.get(staff_num).and_then(|c| c.as_ref()),
                                 );
                                 inline_x += key_sig_width(Some(key)) + 4.0;
                             }
@@ -1025,7 +1026,7 @@ pub fn render_score_to_svg(
                             &mut svg,
                             measure,
                             staff_y,
-                            ps.clefs[staff_num].as_ref(),
+                            ps.clefs.get(staff_num).and_then(|c| c.as_ref()),
                             ps.divisions,
                             effective_transpose,
                             staff_filter,
@@ -1040,7 +1041,7 @@ pub fn render_score_to_svg(
                             &mut svg,
                             measure,
                             staff_y,
-                            ps.clefs[staff_num].as_ref(),
+                            ps.clefs.get(staff_num).and_then(|c| c.as_ref()),
                             ps.divisions,
                             effective_transpose,
                             staff_filter,
@@ -1055,7 +1056,7 @@ pub fn render_score_to_svg(
                             &mut svg,
                             measure,
                             staff_y,
-                            ps.clefs[staff_num].as_ref(),
+                            ps.clefs.get(staff_num).and_then(|c| c.as_ref()),
                             ps.divisions,
                             effective_transpose,
                             staff_filter,
@@ -1189,7 +1190,7 @@ pub fn compute_measure_positions(
     use_jianpu: bool,
 ) -> (Vec<(usize, f64, f64, usize, Vec<(f64, f64)>)>, Vec<(f64, f64, f64)>) {
     let page_width = match page_width {
-        Some(w) if w > 0.0 => w,
+        Some(w) if w.is_finite() && w > 0.0 => w.clamp(200.0, 10000.0),
         _ => DEFAULT_PAGE_WIDTH,
     };
 

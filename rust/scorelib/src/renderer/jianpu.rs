@@ -792,8 +792,9 @@ fn compute_jianpu_voice_layout(
         };
     }
     if voice_count == 1 {
-        let (&v, _) = max_chord_by_voice.iter().next().unwrap();
-        voice_center_y.insert(v, center_y);
+        if let Some((&v, _)) = max_chord_by_voice.iter().next() {
+            voice_center_y.insert(v, center_y);
+        }
         return JianpuVoiceLayout {
             voice_center_y,
             voice_count: 1,
@@ -1094,12 +1095,10 @@ pub(super) fn render_jianpu_measure(
                     ));
                 }
             }
-            if !grace_underlines_vec.is_empty() {
+            if let (Some(first_g), Some(last_g)) = (grace_underlines_vec.first(), grace_underlines_vec.last()) {
                 draw_jianpu_underlines(svg, &grace_underlines_vec, JIANPU_GRACE_FONT_SIZE, None);
                 // Elbow-curved slur from beneath center of grace underlines toward principal note.
-                let mid_gx = (grace_underlines_vec.first().unwrap().0
-                    + grace_underlines_vec.last().unwrap().0)
-                    / 2.0;
+                let mid_gx = (first_g.0 + last_g.0) / 2.0;
                 let s = JIANPU_GRACE_FONT_SIZE / JIANPU_FONT_SIZE;
                 let start_y = grace_y + JIANPU_GRACE_FONT_SIZE * 0.48 + 3.5 * s + 1.5;
                 let end_x = nx - 5.0;

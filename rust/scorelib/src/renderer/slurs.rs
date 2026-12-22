@@ -47,6 +47,9 @@ pub(super) fn collect_and_render_slurs_for_measure(
     if measure.notes.is_empty() {
         return;
     }
+    if open_slurs.is_empty() && !measure.notes.iter().any(|n| !n.slurs.is_empty()) {
+        return;
+    }
 
     let (note_positions, _) = compute_note_x_positions_with_collision_offsets(
         measure, staff_y, clef, divisions, transpose_octave, staff_filter, beat_x_map,
@@ -161,7 +164,8 @@ fn render_slur(
     let ex = end_x;
     let ey = end_y + y_dir * SLUR_NOTEHEAD_Y_OFFSET;
 
-    let dx = (ex - sx).abs().max(1.0);
+    let signed_dx = ex - sx;
+    let dx = signed_dx.abs().max(1.0);
     let base_height = (dx * SLUR_HEIGHT_FACTOR).clamp(SLUR_MIN_HEIGHT, SLUR_MAX_HEIGHT);
     let mid_y = (sy + ey) / 2.0;
 
@@ -177,9 +181,9 @@ fn render_slur(
     };
     let height = needed_height.min(SLUR_MAX_HEIGHT * 1.8);
 
-    let cp1x = sx + dx * 0.25;
+    let cp1x = sx + signed_dx * 0.25;
     let cp1y = mid_y + y_dir * height;
-    let cp2x = sx + dx * 0.75;
+    let cp2x = sx + signed_dx * 0.75;
     let cp2y = mid_y + y_dir * height;
 
     let ep_off = SLUR_ENDPOINT_THICKNESS * y_dir;

@@ -36,16 +36,16 @@ pub(super) fn find_tuplet_groups(
             let mut j = i + 1;
             while j < measure.notes.len() {
                 let n = &measure.notes[j];
-                if n.chord {
-                    group.push(j);
-                    j += 1;
-                    continue;
-                }
                 if let Some(sf) = staff_filter {
                     if n.staff.unwrap_or(1) != sf {
                         j += 1;
                         continue;
                     }
+                }
+                if n.chord {
+                    group.push(j);
+                    j += 1;
+                    continue;
                 }
                 group.push(j);
                 if n.tuplet_stop {
@@ -69,8 +69,8 @@ pub(super) fn find_tuplet_groups(
 
         if note.time_modification.is_some() && !note.tuplet_start && !note.tuplet_stop {
             let tm = match note.time_modification.as_ref() {
-                Some(t) => t,
-                None => {
+                Some(t) if t.actual_notes >= 2 => t,
+                _ => {
                     i += 1;
                     continue;
                 }
@@ -83,16 +83,16 @@ pub(super) fn find_tuplet_groups(
                     break;
                 }
                 let n = &measure.notes[j];
-                if n.chord {
-                    group.push(j);
-                    j += 1;
-                    continue;
-                }
                 if let Some(sf) = staff_filter {
                     if n.staff.unwrap_or(1) != sf {
                         j += 1;
                         continue;
                     }
+                }
+                if n.chord {
+                    group.push(j);
+                    j += 1;
+                    continue;
                 }
                 if n.time_modification.as_ref().map_or(false, |t| {
                     t.actual_notes == tm.actual_notes && t.normal_notes == tm.normal_notes
@@ -104,9 +104,9 @@ pub(super) fn find_tuplet_groups(
                 }
             }
             if group.len() >= 2 {
-                groups.push((group.clone(), tm.actual_notes));
+                groups.push((group, tm.actual_notes));
             }
-            i = j;
+            i = j.max(i + 1);
             continue;
         }
 

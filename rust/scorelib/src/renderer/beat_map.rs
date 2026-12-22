@@ -533,8 +533,11 @@ pub(super) fn compute_beat_x_map(
 /// floor is scaled down, so long notes (e.g. a trailing half note) absorb
 /// overflow instead of squeezing adjacent lyric syllables into each other.
 fn fit_gaps_to_width(gaps: &mut [f64], min_gaps: &[f64], usable_width: f64) {
+    if !usable_width.is_finite() || usable_width <= 0.0 {
+        return;
+    }
     let total_gaps: f64 = gaps.iter().sum();
-    if total_gaps <= 0.0 {
+    if !total_gaps.is_finite() || total_gaps <= 0.0 {
         return;
     }
     if total_gaps <= usable_width {

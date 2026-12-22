@@ -439,7 +439,10 @@ pub(super) fn render_tempo_marking(svg: &mut SvgBuilder, x: f64, staff_y: f64, d
         note_end_x += 3.0;
     }
 
-    let text = format!(" = {}", bpm as i32);
+    if !bpm.is_finite() || bpm <= 0.0 {
+        return;
+    }
+    let text = format!(" = {}", bpm.round() as i32);
     svg.text(note_end_x, ty + 3.0, &text, 12.0, "bold", NOTE_COLOR, "start", None);
 }
 

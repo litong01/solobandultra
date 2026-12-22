@@ -50,6 +50,9 @@ pub(super) fn collect_and_render_ties_for_measure(
     if measure.notes.is_empty() {
         return;
     }
+    if open_ties.is_empty() && !measure.notes.iter().any(|n| n.tie_start || n.tie_stop) {
+        return;
+    }
 
     let (note_positions, _) = compute_note_x_positions_with_collision_offsets(
         measure, staff_y, clef, divisions, transpose_octave, staff_filter, beat_x_map,
@@ -112,13 +115,14 @@ fn render_tie(
     let ex = end_x;
     let ey = end_y + y_dir * TIE_NOTEHEAD_Y_OFFSET;
 
-    let dx = (ex - sx).abs().max(1.0);
+    let signed_dx = ex - sx;
+    let dx = signed_dx.abs().max(1.0);
     let height = (dx * TIE_HEIGHT_FACTOR).clamp(TIE_MIN_HEIGHT, TIE_MAX_HEIGHT);
     let mid_y = (sy + ey) / 2.0;
 
-    let cp1x = sx + dx * 0.25;
+    let cp1x = sx + signed_dx * 0.25;
     let cp1y = mid_y + y_dir * height;
-    let cp2x = sx + dx * 0.75;
+    let cp2x = sx + signed_dx * 0.75;
     let cp2y = mid_y + y_dir * height;
 
     let ep_off = TIE_ENDPOINT_THICKNESS * y_dir;

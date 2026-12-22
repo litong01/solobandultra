@@ -100,7 +100,7 @@ fn reassign_part(part: &Part, selected_staves: &[usize], homes: &HashMap<i32, i3
         measure.notes.retain_mut(|note| {
             let Some(voice) = note.voice else { return true };
             let Some(&home) = homes.get(&voice) else { return true };
-            if selected_staves.contains(&(home as usize)) {
+            if home > 0 && selected_staves.contains(&(home as usize)) {
                 note.staff = Some(home);
                 true
             } else {

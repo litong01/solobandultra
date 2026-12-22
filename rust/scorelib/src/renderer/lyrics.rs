@@ -117,7 +117,7 @@ pub(super) fn collect_lyric_events(
     let mut events: Vec<LyricEvent> = Vec::new();
 
     for (pidx, staff_nums) in parts_with_staves {
-        let part = &parts[*pidx];
+        let Some(part) = parts.get(*pidx) else { continue; };
         if mi >= part.measures.len() { continue; }
         let divisions = divisions_map.get(*pidx).copied().unwrap_or(1).max(1);
         let measure = &part.measures[mi];
@@ -125,7 +125,7 @@ pub(super) fn collect_lyric_events(
 
         for (i, note) in measure.notes.iter().enumerate() {
             if note.lyrics.is_empty() { continue; }
-            let st = note.staff.unwrap_or(1) as usize;
+            let st = note.staff.unwrap_or(1).max(1) as usize;
             if !staff_nums.is_empty() && !staff_nums.contains(&st) { continue; }
             let w = note.lyrics.iter()
                 .map(|l| {
@@ -138,7 +138,7 @@ pub(super) fn collect_lyric_events(
                 matches!(l.syllabic.as_deref(), Some("begin") | Some("middle"))
             });
             events.push(LyricEvent {
-                beat_time: beat_times[i],
+                beat_time: beat_times.get(i).copied().unwrap_or(0.0),
                 text_width: w,
                 has_dash,
                 is_last: false,
