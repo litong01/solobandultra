@@ -7,8 +7,8 @@ A native iOS and Android mobile app for rendering and playing MusicXML sheet mus
 ```
 solobandultra/
 ├── sheetmusic/              # MusicXML sample files
-│   ├── asa-branca.musicxml  # "Asa Branca" by Luiz Gonzaga (uncompressed)
-│   └── 童年.mxl              # "Childhood" by 罗大佑 (compressed MXL)
+│   ├── auld-lang-syne.musicxml  # "Auld Lang Syne" (uncompressed)
+│   └── 茉莉花.mxl                # "Jasmine Flower" (compressed MXL)
 ├── rust/                    # Rust libraries
 │   └── scorelib/            # MusicXML parser & SVG score renderer
 │       ├── src/
@@ -70,7 +70,7 @@ The core Rust library provides MusicXML parsing and SVG rendering:
 ```rust
 use scorelib::{parse_file, render_score_to_svg};
 
-let score = parse_file("sheetmusic/asa-branca.musicxml").unwrap();
+let score = parse_file("sheetmusic/auld-lang-syne.musicxml").unwrap();
 println!("Title: {:?}", score.title);
 
 let svg = render_score_to_svg(&score, None, None, false, 0);
