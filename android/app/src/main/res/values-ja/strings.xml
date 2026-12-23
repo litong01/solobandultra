@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">mysoloband</string>
+    <string name="app_name">MySoloBand</string>
     <string name="menu_open_file">ファイルを開く</string>
     <string name="menu_paste_link">リンクを貼り付け</string>
     <string name="menu_choir">合唱</string>

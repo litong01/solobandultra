@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">mysoloband</string>
+    <string name="app_name">MySoloBand</string>
     <string name="menu_open_file">打开文件</string>
     <string name="menu_paste_link">粘贴链接</string>
     <string name="menu_choir">合唱团</string>

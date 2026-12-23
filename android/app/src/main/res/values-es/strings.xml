@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">mysoloband</string>
+    <string name="app_name">MySoloBand</string>
     <string name="menu_open_file">Abrir archivo</string>
     <string name="menu_paste_link">Pegar enlace</string>
     <string name="menu_choir">Coro</string>

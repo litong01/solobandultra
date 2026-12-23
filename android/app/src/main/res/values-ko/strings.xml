@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">mysoloband</string>
+    <string name="app_name">MySoloBand</string>
     <string name="menu_open_file">파일 열기</string>
     <string name="menu_paste_link">링크 붙여넣기</string>
     <string name="menu_choir">합창</string>
